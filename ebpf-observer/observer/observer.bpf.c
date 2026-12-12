@@ -287,10 +287,18 @@ int BPF_PROG(st_on_switch, bool preempt, struct task_struct *prev,
 	now = bpf_ktime_get_ns();
 
 	if (prev_target) {
+		bool runnable = preempt || prev->__state == TASK_RUNNING;
+
+		s = this_cpu_stats();
+		if (s) {
+			s->context_switches++;
+			if (runnable)
+				s->involuntary_switches++;
+		}
+
 		tid = prev->pid;
 		start = bpf_map_lookup_elem(&oncpu_start, &tid);
 		if (start) {
-			s = this_cpu_stats();
 			if (s)
 				s->cpu_time_ns += now - *start;
 			bpf_map_delete_elem(&oncpu_start, &tid);
@@ -299,10 +307,7 @@ int BPF_PROG(st_on_switch, bool preempt, struct task_struct *prev,
 		t = bpf_map_lookup_elem(&st_threads, &tid);
 		if (t) {
 			st_close(t, now);
-			if (preempt || prev->__state == TASK_RUNNING)
-				t->state = ST_RUNNABLE;
-			else
-				t->state = ST_BLOCKED;
+			t->state = runnable ? ST_RUNNABLE : ST_BLOCKED;
 		}
 	}
 
@@ -336,6 +341,20 @@ int BPF_PROG(st_on_wakeup, struct task_struct *p)
 		t->state = ST_RUNNABLE;
 	}
 
+	return 0;
+}
+
+SEC("tp_btf/sched_migrate_task")
+int BPF_PROG(on_migrate, struct task_struct *p, int dest_cpu)
+{
+	struct syscall_stats *s;
+
+	if ((__u32)p->tgid != target_tgid)
+		return 0;
+
+	s = this_cpu_stats();
+	if (s)
+		s->cpu_migrations++;
 	return 0;
 }
 
