@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Latency Radar &middot; who stole the microseconds?</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2040%2040%27%3E%3Ccircle%20cx%3D%2720%27%20cy%3D%2720%27%20r%3D%2718%27%20fill%3D%27%230d1520%27%20stroke%3D%27%23338ced%27%20stroke-width%3D%273%27/%3E%3Ccircle%20cx%3D%2720%27%20cy%3D%2720%27%20r%3D%2711%27%20fill%3D%27none%27%20stroke%3D%27%23338ced%27%20stroke-opacity%3D%27.5%27%20stroke-width%3D%272%27/%3E%3Cpath%20d%3D%27M20%2020L20%202A18%2018%200%200%201%2035.6%2011Z%27%20fill%3D%27%23338ced%27%20fill-opacity%3D%27.6%27/%3E%3Ccircle%20cx%3D%2728.5%27%20cy%3D%2710.5%27%20r%3D%273.5%27%20fill%3D%27%23e76624%27/%3E%3C/svg%3E">
+<style>
+:root {
+	color-scheme: light;
+	--page: #f4f6f9;
+	--surface: #ffffff;
+	--surface-2: #f6f7f9;
+	--text-primary: #191919;
+	--text-secondary: #666666;
+	--grid: #e7e7e7;
+	--axis: #c2c2c2;
+	--border: rgba(11, 11, 11, 0.10);
+	--shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 8px 24px rgba(16, 24, 40, 0.06);
+	--glow-1: rgba(37, 125, 224, 0.12);
+	--glow-2: rgba(0, 184, 148, 0.10);
+	--series-1: #257de0; /* on CPU */
+	--series-2: #f47230; /* runnable */
+	--series-3: #00b894; /* blocked */
+	--syscalls: #6a4ce2; /* syscall counts (own entity) */
+	--critical: #dc3c3d;
+	--good: #0aac23;
+}
+:root[data-theme="dark"] {
+	color-scheme: dark;
+	--page: #0b0b0b;
+	--surface: #161719;
+	--surface-2: #1d1f22;
+	--text-primary: #efefef;
+	--text-secondary: #9c9c9c;
+	--grid: #2c2e31;
+	--axis: #474747;
+	--border: rgba(255, 255, 255, 0.09);
+	--shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.35);
+	--glow-1: rgba(51, 140, 237, 0.16);
+	--glow-2: rgba(0, 168, 136, 0.10);
+	--series-1: #338ced;
+	--series-2: #e76624;
+	--series-3: #00a888;
+	--syscalls: #9887ef;
+}
+* { box-sizing: border-box; }
+body {
+	margin: 0;
+	min-height: 100vh;
+	background:
+		radial-gradient(1000px 480px at -5% -15%, var(--glow-1), transparent 60%),
+		radial-gradient(800px 420px at 105% -10%, var(--glow-2), transparent 60%),
+		var(--page);
+	background-attachment: fixed;
+	color: var(--text-primary);
+	font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+code { font-size: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+
+/* ---------- top bar ---------- */
+.topbar {
+	position: sticky;
+	top: 0;
+	z-index: 5;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px 24px;
+	padding: 14px 28px;
+	background: color-mix(in srgb, var(--page) 78%, transparent);
+	backdrop-filter: blur(12px);
+	-webkit-backdrop-filter: blur(12px);
+	border-bottom: 1px solid var(--border);
+}
+.brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.logo { width: 44px; height: 44px; flex: none; filter: drop-shadow(0 4px 12px rgba(51, 140, 237, 0.35)); }
+.logo .sweep { transform-origin: 20px 20px; animation: sweep 4s linear infinite; }
+@keyframes sweep { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .logo .sweep, .pill.live .dot { animation: none; } }
+.brand h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.015em; margin: 0; line-height: 1.15; }
+.brand h1 .thin { font-weight: 400; color: var(--text-secondary); }
+.tagline { color: var(--text-secondary); font-size: 13px; }
+.meta { display: flex; align-items: center; gap: 10px; color: var(--text-secondary); font-size: 13px; }
+.controls {
+	display: flex;
+	gap: 4px;
+	align-items: center;
+	margin-left: auto;
+	flex-wrap: wrap;
+	padding: 4px;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 12px;
+	box-shadow: var(--shadow);
+}
+.controls label { padding: 0 6px 0 8px; color: var(--text-secondary); font-size: 12px; }
+select, button {
+	font: inherit;
+	font-size: 13px;
+	color: var(--text-primary);
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: 8px;
+	padding: 6px 10px;
+}
+select:hover, button:hover { background: var(--surface-2); }
+select:focus-visible, button:focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
+button { cursor: pointer; }
+.sep { width: 1px; align-self: stretch; background: var(--border); margin: 4px 2px; }
+.pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	padding: 4px 11px;
+	border-radius: 999px;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	color: var(--text-primary);
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+}
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); }
+.pill.live .dot { background: var(--critical); box-shadow: 0 0 0 3px rgba(220, 60, 61, 0.2); animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: 0.35; } }
+
+/* ---------- layout ---------- */
+main { max-width: 1480px; margin: 0 auto; padding: 22px 28px 12px; display: grid; gap: 18px; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+.grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 18px; }
+.card {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 14px;
+	padding: 16px 18px;
+	min-width: 0;
+	box-shadow: var(--shadow);
+}
+.card h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.card .sub { color: var(--text-secondary); font-size: 12px; margin: 2px 0 10px; }
+
+/* ---------- stat tiles ---------- */
+.tile { position: relative; overflow: hidden; }
+.tile .label { color: var(--text-secondary); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.tile .value { font-size: 32px; font-weight: 650; letter-spacing: -0.02em; margin-top: 4px; line-height: 1.1; }
+.tile .unit { font-size: 14px; font-weight: 500; color: var(--text-secondary); margin-left: 4px; letter-spacing: 0; }
+.tile .note { color: var(--text-secondary); font-size: 12px; margin-top: 4px; }
+
+.split { display: flex; height: 10px; gap: 2px; margin: 12px 0 8px; }
+.split span { border-radius: 3px; min-width: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-secondary); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.empty { color: var(--text-secondary); font-size: 13px; padding: 28px 8px; text-align: center; }
+.span-rows { grid-row: span 2; display: flex; flex-direction: column; }
+
+/* ---------- alerts ---------- */
+#alerts { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; max-height: 580px; }
+#alerts li { padding: 10px 2px; border-top: 1px solid var(--grid); font-size: 12px; }
+#alerts li:first-child { border-top: 0; }
+#alerts .row1 { display: flex; gap: 8px; align-items: baseline; }
+#alerts .name { font-weight: 600; font-size: 13px; }
+#alerts .dur {
+	margin-left: auto;
+	font-variant-numeric: tabular-nums;
+	font-weight: 600;
+	background: var(--surface-2);
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	padding: 1px 9px;
+}
+#alerts .time { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+#alerts .split { height: 6px; margin: 8px 0 6px; }
+#alerts .verdict { color: var(--text-secondary); }
+#alerts .verdict b { color: var(--text-primary); font-weight: 600; }
+
+.ramp { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); margin-top: 8px; }
+.ramp .bar { width: 160px; height: 8px; border-radius: 3px; }
+
+/* ---------- table ---------- */
+details.card summary { cursor: pointer; font-weight: 600; }
+table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--grid); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 600; }
+
+/* ---------- footer ---------- */
+footer {
+	max-width: 1480px;
+	margin: 0 auto;
+	padding: 6px 28px 28px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 20px;
+	justify-content: space-between;
+	color: var(--text-secondary);
+	font-size: 12px;
+}
+footer .states i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin: 0 5px 0 10px; }
+
+/* ---------- tooltip ---------- */
+#tooltip {
+	position: fixed;
+	pointer-events: none;
+	z-index: 10;
+	display: none;
+	background: var(--surface);
+	color: var(--text-primary);
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+	padding: 8px 10px;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	min-width: 150px;
+}
+#tooltip .t { color: var(--text-secondary); margin-bottom: 4px; }
+#tooltip .r { display: flex; gap: 12px; justify-content: space-between; }
+#tooltip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+
+@media (max-width: 1000px) {
+	.kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.grid { grid-template-columns: minmax(0, 1fr); }
+	.span-rows { grid-row: auto; }
+	.controls { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+	<div class="brand">
+		<svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+	<defs>
+		<linearGradient id="lgRing" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0" stop-color="#338ced"/><stop offset="1" stop-color="#00a888"/>
+		</linearGradient>
+		<linearGradient id="lgSweep" x1="0" y1="1" x2="1" y2="0">
+			<stop offset="0" stop-color="#338ced" stop-opacity="0"/><stop offset="1" stop-color="#338ced" stop-opacity="0.75"/>
+		</linearGradient>
+	</defs>
+	<circle cx="20" cy="20" r="18" fill="#0d1520"/>
+	<circle cx="20" cy="20" r="12" fill="none" stroke="#338ced" stroke-opacity="0.35"/>
+	<circle cx="20" cy="20" r="6" fill="none" stroke="#338ced" stroke-opacity="0.35"/>
+	<path d="M20 2v36M2 20h36" stroke="#338ced" stroke-opacity="0.18"/>
+	<g class="sweep"><path d="M20 20L20 2A18 18 0 0 1 35.6 11Z" fill="url(#lgSweep)"/></g>
+	<circle cx="28.5" cy="10.5" r="2.4" fill="#e76624"/>
+	<circle cx="11" cy="25" r="1.6" fill="#00a888"/>
+	<circle cx="20" cy="20" r="1.8" fill="#efefef"/>
+	<circle cx="20" cy="20" r="18" fill="none" stroke="url(#lgRing)" stroke-width="2.5"/>
+</svg>
+		<div>
+			<h1>Latency Radar <span class="thin">&middot; who stole the microseconds?</span></h1>
+			<div class="tagline">Every syscall of one process, split into time on a CPU, waiting for a CPU and blocked &mdash; live from eBPF</div>
+		</div>
+	</div>
+	<div class="meta">
+		<span class="pill" id="status"><span class="dot"></span><span id="statusText">Starting</span></span>
+		<span id="target">no target yet</span>
+	</div>
+	<div class="controls">
+		<label for="source">Source</label>
+		<select id="source"></select>
+		<span class="sep"></span>
+		<select id="speed" title="Replay speed" aria-label="Replay speed">
+			<option value="1">1&times;</option>
+			<option value="10" selected>10&times;</option>
+			<option value="100">100&times;</option>
+			<option value="0">instant</option>
+		</select>
+		<button id="pause">Pause</button>
+		<span class="sep"></span>
+		<button id="theme" title="Switch light / dark">Light</button>
+	</div>
+</header>
+
+<main>
+	<section class="kpis">
+		<div class="card tile">
+			<div class="label">Syscalls</div>
+			<div class="value"><span id="kRate">&ndash;</span><span class="unit">/ s</span></div>
+			<div class="note" id="kRateNote">latest interval</div>
+		</div>
+		<div class="card tile">
+			<div class="label">Where syscall time went</div>
+			<div class="split" id="kSplit"></div>
+			<div class="legend" id="kSplitLegend"></div>
+		</div>
+		<div class="card tile">
+			<div class="label">Syscall errors</div>
+			<div class="value"><span id="kErr">&ndash;</span><span class="unit">/ s</span></div>
+			<div class="note" id="kErrNote">negative return values</div>
+		</div>
+		<div class="card tile">
+			<div class="label">Slow syscall alerts</div>
+			<div class="value"><span id="kAlerts">0</span></div>
+			<div class="note" id="kAlertsNote">observer -t &lt;&micro;s&gt;</div>
+		</div>
+	</section>
+
+	<section class="grid">
+		<article class="card">
+			<h2>Syscall duration over time</h2>
+			<p class="sub">Completed syscalls per duration bucket and interval, last 120 intervals</p>
+			<div class="chart" id="heatChart"></div>
+			<div class="ramp"><span>fewer</span><span class="bar" id="rampBar"></span><span>more calls</span></div>
+		</article>
+
+		<article class="card span-rows">
+			<h2>Slow syscall alerts</h2>
+			<p class="sub">Newest first, with the split of each call</p>
+			<div class="empty" id="alertsEmpty">No alerts. Start the observer with <code>-t</code> to see slow calls here.</div>
+			<ul id="alerts"></ul>
+		</article>
+
+		<article class="card">
+			<h2>Time spent inside syscalls</h2>
+			<p class="sub">Milliseconds per second of wall time, by thread state</p>
+			<div class="legend" id="stateLegend"></div>
+			<div class="chart" id="stateChart"></div>
+		</article>
+
+		<article class="card">
+			<h2>Syscalls per second</h2>
+			<p class="sub">Completed syscalls, all types</p>
+			<div class="chart" id="rateChart"></div>
+		</article>
+
+		<article class="card">
+			<h2>Top syscalls</h2>
+			<p class="sub">Calls in the last 120 intervals</p>
+			<div class="chart" id="topChart"></div>
+		</article>
+
+		<details class="card" style="grid-column: 1 / -1">
+			<summary>Table view (last 20 intervals)</summary>
+			<table id="table"></table>
+		</details>
+	</section>
+</main>
+<footer>
+	<span>Latency Radar &middot; eBPF + libbpf syscall observer &middot; reads the observer's JSON lines, live or replayed</span>
+	<span class="states">States:<i style="background:var(--series-1)"></i>on CPU<i style="background:var(--series-2)"></i>runnable (waiting for a CPU)<i style="background:var(--series-3)"></i>blocked (sleeping)</span>
+</footer>
+<div id="tooltip" role="tooltip"></div>
+
+<script>
+"use strict";
+
+const WINDOW = 120;
+const BUCKETS = ["<10 µs", "10–100 µs", "0.1–1 ms", "1–10 ms", "≥10 ms"];
+const STATES = [
+	{ key: "on_cpu", label: "On CPU", color: "--series-1" },
+	{ key: "runnable", label: "Runnable (waiting for a CPU)", short: "runnable", color: "--series-2" },
+	{ key: "blocked", label: "Blocked (sleeping)", short: "blocked", color: "--series-3" },
+];
+/* Sequential blue ramp, light to dark (reference palette steps 100..700). */
+const RAMP = ["#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced",
+	"#338ced", "#257de0", "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e"];
+
+let names = {};
+let samples = [];
+let alerts = [];
+let alertCount = 0;
+let droppedCount = 0;
+let pid = null;
+let live = null;
+let replay = null;
+let paused = false;
+let dirty = false;
+
+const $ = (id) => document.getElementById(id);
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function sysName(nr) {
+	nr = Number(nr);
+	if (nr < 0) return "(no number)";
+	return names[nr] || "sys_" + nr;
+}
+function fmtInt(n) { return Math.round(n).toLocaleString("en-US"); }
+function fmtDur(ns) {
+	if (ns < 1e3) return ns.toFixed(0) + " ns";
+	if (ns < 1e6) return (ns / 1e3).toFixed(ns < 1e4 ? 1 : 0) + " µs";
+	if (ns < 1e9) return (ns / 1e6).toFixed(ns < 1e7 ? 2 : 1) + " ms";
+	return (ns / 1e9).toFixed(2) + " s";
+}
+function fmtMs(ms) { return ms < 10 ? ms.toFixed(2) : ms < 100 ? ms.toFixed(1) : fmtInt(ms); }
+function fmtTime(ms) {
+	const d = new Date(ms);
+	return d.toLocaleTimeString("en-GB") + "." + String(d.getMilliseconds()).padStart(3, "0");
+}
+function tsMs(s) { return s.timestamp_ms != null ? s.timestamp_ms : s.timestamp * 1000; }
+function perSec(s, v) { return v * 1000 / (s.interval_ms || 1000); }
+function stateMs(s, key) { return s.syscall_time_ns ? s.syscall_time_ns[key] / 1e6 : 0; }
+function niceMax(v) {
+	if (v <= 0) return 1;
+	const p = Math.pow(10, Math.floor(Math.log10(v)));
+	for (const m of [1, 2, 2.5, 5, 10]) if (v <= m * p) return m * p;
+	return 10 * p;
+}
+
+/* ---------- data in ---------- */
+
+function resetData() {
+	samples = [];
+	alerts = [];
+	alertCount = 0;
+	droppedCount = 0;
+	pid = null;
+	$("alerts").innerHTML = "";
+	markDirty();
+}
+
+function onLine(obj) {
+	if (obj.event === "syscall_alert") {
+		alertCount++;
+		alerts.unshift(obj);
+		if (alerts.length > 100) alerts.pop();
+		addAlertRow(obj);
+	} else if ("syscall_count" in obj) {
+		samples.push(obj);
+		if (samples.length > WINDOW) samples.shift();
+		droppedCount += obj.alerts_dropped || 0;
+	} else {
+		return;
+	}
+	if (obj.pid != null) pid = obj.pid;
+	markDirty();
+}
+
+function markDirty() {
+	if (dirty) return;
+	dirty = true;
+	requestAnimationFrame(() => { dirty = false; render(); });
+}
+
+/* ---------- tooltip ---------- */
+
+const tip = $("tooltip");
+function showTip(evt, html) {
+	tip.innerHTML = html;
+	tip.style.display = "block";
+	const pad = 14;
+	let x = evt.clientX + pad;
+	let y = evt.clientY + pad;
+	const r = tip.getBoundingClientRect();
+	if (x + r.width > window.innerWidth - 8) x = evt.clientX - r.width - pad;
+	if (y + r.height > window.innerHeight - 8) y = evt.clientY - r.height - pad;
+	tip.style.left = x + "px";
+	tip.style.top = y + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+function tipRow(color, label, value) {
+	return `<div class="r"><span>${color ? `<i style="background:${color}"></i>` : ""}${esc(label)}</span><b>${esc(value)}</b></div>`;
+}
+
+/* ---------- charts ---------- */
+
+function emptyChart(el, text) {
+	el.innerHTML = `<div class="empty">${esc(text)}</div>`;
+	el.onmousemove = null;
+	el.onmouseleave = null;
+}
+
+function xAxisLabels(plotL, plotW, colW, y) {
+	/* Seconds before the newest interval, at a few positions. */
+	if (samples.length < 2) return "";
+	const newest = tsMs(samples[samples.length - 1]);
+	const first = WINDOW - samples.length;
+	let out = "";
+	for (const frac of [0, 0.25, 0.5, 0.75, 1]) {
+		const slot = Math.round(frac * (WINDOW - 1));
+		const i = slot - first;
+		if (i < 0 || i >= samples.length) continue;
+		const secs = (tsMs(samples[i]) - newest) / 1000;
+		const label = secs === 0 ? "now" : secs.toFixed(Math.abs(secs) < 10 ? 1 : 0) + " s";
+		const x = plotL + slot * colW + colW / 2;
+		const anchor = frac === 0 ? "start" : frac === 1 ? "end" : "middle";
+		out += `<text x="${x}" y="${y}" font-size="11" fill="${cssVar("--text-secondary")}" text-anchor="${anchor}">${label}</text>`;
+	}
+	return out;
+}
+
+function renderHeatmap() {
+	const el = $("heatChart");
+	if (!samples.length) return emptyChart(el, "Waiting for data…");
+	const W = el.clientWidth, H = 190;
+	const plotL = 74, plotR = 4, plotT = 4, plotB = 22;
+	const plotW = W - plotL - plotR, plotH = H - plotT - plotB;
+	const colW = plotW / WINDOW, rowH = plotH / BUCKETS.length;
+	const dark = document.documentElement.dataset.theme === "dark";
+	let max = 0;
+	for (const s of samples) for (const c of s.syscall_duration_histogram) max = Math.max(max, c);
+	const first = WINDOW - samples.length;
+	let cells = "";
+	samples.forEach((s, i) => {
+		s.syscall_duration_histogram.forEach((c, b) => {
+			if (!c) return;
+			const t = Math.log1p(c) / Math.log1p(max);
+			let step = Math.round(t * (RAMP.length - 1));
+			if (dark) step = RAMP.length - 1 - step; /* near zero recedes into the dark surface */
+			const x = plotL + (first + i) * colW;
+			const y = plotT + (BUCKETS.length - 1 - b) * rowH;
+			cells += `<rect x="${x + 0.5}" y="${y + 1}" width="${Math.max(colW - 1, 0.8)}" height="${rowH - 2}" rx="1.5" fill="${RAMP[step]}" data-i="${i}" data-b="${b}"/>`;
+		});
+	});
+	let labels = "";
+	BUCKETS.forEach((name, b) => {
+		const y = plotT + (BUCKETS.length - 1 - b) * rowH + rowH / 2 + 4;
+		labels += `<text x="${plotL - 8}" y="${y}" font-size="11" fill="${cssVar("--text-secondary")}" text-anchor="end">${name}</text>`;
+	});
+	el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" aria-label="Heatmap of syscall durations over time">
+		<rect x="${plotL}" y="${plotT}" width="${plotW}" height="${plotH}" fill="none" stroke="${cssVar("--grid")}"/>
+		${cells}${labels}${xAxisLabels(plotL, plotW, colW, H - 6)}</svg>`;
+	el.onmousemove = (e) => {
+		const r = e.target.dataset;
+		if (r.i === undefined) return hideTip();
+		const s = samples[+r.i];
+		showTip(e, `<div class="t">${fmtTime(tsMs(s))}</div>` +
+			tipRow(null, BUCKETS[+r.b], fmtInt(s.syscall_duration_histogram[+r.b]) + " calls") +
+			tipRow(null, "all buckets", fmtInt(s.syscall_count) + " calls"));
+	};
+	el.onmouseleave = hideTip;
+	$("rampBar").style.background = `linear-gradient(90deg, ${dark ? RAMP[RAMP.length - 1] : RAMP[0]}, ${dark ? RAMP[0] : RAMP[RAMP.length - 1]})`;
+}
+
+function lineFrame(el, H, yMax, unit) {
+	const W = el.clientWidth;
+	const plotL = 52, plotR = 6, plotT = 8, plotB = 22;
+	const plotW = W - plotL - plotR, plotH = H - plotT - plotB;
+	const colW = plotW / WINDOW;
+	const first = WINDOW - samples.length;
+	const xOf = (i) => plotL + (first + i) * colW + colW / 2;
+	const yOf = (v) => plotT + plotH - (v / yMax) * plotH;
+	let grid = "";
+	for (const f of [0, 0.5, 1]) {
+		const y = yOf(f * yMax);
+		grid += `<line x1="${plotL}" x2="${W - plotR}" y1="${y}" y2="${y}" stroke="${f === 0 ? cssVar("--axis") : cssVar("--grid")}"/>`;
+		grid += `<text x="${plotL - 6}" y="${y + 4}" font-size="11" fill="${cssVar("--text-secondary")}" text-anchor="end">${fmtMs(f * yMax)}${f === 1 ? unit : ""}</text>`;
+	}
+	return { W, plotL, plotR, plotT, plotH, plotW, colW, first, xOf, yOf, grid,
+		xLabels: xAxisLabels(plotL, plotW, colW, H - 6) };
+}
+
+function hoverIndex(e, el, f) {
+	const r = el.getBoundingClientRect();
+	const x = (e.clientX - r.left) * (f.W / r.width);
+	const i = Math.round((x - f.plotL - f.colW / 2) / f.colW) - f.first;
+	return Math.max(0, Math.min(samples.length - 1, i));
+}
+
+function renderStates() {
+	const el = $("stateChart");
+	if (!samples.length) return emptyChart(el, "Waiting for data…");
+	const H = 200;
+	const rows = samples.map((s) => STATES.map((st) => perSec(s, stateMs(s, st.key))));
+	const yMax = niceMax(Math.max(...rows.map((r) => r[0] + r[1] + r[2])));
+	const f = lineFrame(el, H, yMax, " ms/s");
+	let areas = "";
+	const base = rows.map(() => 0);
+	STATES.forEach((st, k) => {
+		const top = rows.map((r, i) => base[i] + r[k]);
+		let d = "";
+		rows.forEach((r, i) => { d += (i ? "L" : "M") + f.xOf(i) + "," + f.yOf(top[i]); });
+		for (let i = rows.length - 1; i >= 0; i--) d += "L" + f.xOf(i) + "," + f.yOf(base[i]);
+		areas += `<path d="${d}Z" fill="${cssVar(st.color)}" stroke="${cssVar("--surface")}" stroke-width="1.5" stroke-linejoin="round"/>`;
+		top.forEach((v, i) => { base[i] = v; });
+	});
+	el.innerHTML = `<svg viewBox="0 0 ${f.W} ${H}" height="${H}" aria-label="Stacked area of time inside syscalls by state">
+		${f.grid}${areas}<line id="stateCross" y1="${f.plotT}" y2="${f.plotT + f.plotH}" stroke="${cssVar("--text-secondary")}" stroke-dasharray="3 3" visibility="hidden"/>${f.xLabels}</svg>`;
+	el.onmousemove = (e) => {
+		const i = hoverIndex(e, el, f);
+		const s = samples[i];
+		const cross = el.querySelector("#stateCross");
+		cross.setAttribute("x1", f.xOf(i));
+		cross.setAttribute("x2", f.xOf(i));
+		cross.setAttribute("visibility", "visible");
+		const total = rows[i][0] + rows[i][1] + rows[i][2];
+		showTip(e, `<div class="t">${fmtTime(tsMs(s))}</div>` +
+			STATES.map((st, k) => tipRow(cssVar(st.color), st.short || st.label, fmtMs(rows[i][k]) + " ms/s")).join("") +
+			tipRow(null, "total", fmtMs(total) + " ms/s"));
+	};
+	el.onmouseleave = () => {
+		hideTip();
+		const cross = el.querySelector("#stateCross");
+		if (cross) cross.setAttribute("visibility", "hidden");
+	};
+}
+
+function renderRate() {
+	const el = $("rateChart");
+	if (!samples.length) return emptyChart(el, "Waiting for data…");
+	const H = 200;
+	const vals = samples.map((s) => perSec(s, s.syscall_count));
+	const yMax = niceMax(Math.max(...vals));
+	const f = lineFrame(el, H, yMax, "/s");
+	let d = "";
+	vals.forEach((v, i) => { d += (i ? "L" : "M") + f.xOf(i) + "," + f.yOf(v); });
+	el.innerHTML = `<svg viewBox="0 0 ${f.W} ${H}" height="${H}" aria-label="Line chart of syscalls per second">
+		${f.grid}<path d="${d}" fill="none" stroke="${cssVar("--syscalls")}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+		<circle id="rateDot" r="4.5" fill="${cssVar("--syscalls")}" stroke="${cssVar("--surface")}" stroke-width="2" visibility="hidden"/>${f.xLabels}</svg>`;
+	el.onmousemove = (e) => {
+		const i = hoverIndex(e, el, f);
+		const dot = el.querySelector("#rateDot");
+		dot.setAttribute("cx", f.xOf(i));
+		dot.setAttribute("cy", f.yOf(vals[i]));
+		dot.setAttribute("visibility", "visible");
+		showTip(e, `<div class="t">${fmtTime(tsMs(samples[i]))}</div>` + tipRow(null, "syscalls", fmtInt(vals[i]) + "/s"));
+	};
+	el.onmouseleave = () => {
+		hideTip();
+		const dot = el.querySelector("#rateDot");
+		if (dot) dot.setAttribute("visibility", "hidden");
+	};
+}
+
+function renderTop() {
+	const el = $("topChart");
+	const totals = new Map();
+	for (const s of samples)
+		for (const [nr, c] of Object.entries(s.syscalls || {}))
+			totals.set(nr, (totals.get(nr) || 0) + c);
+	const top = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+	if (!top.length) return emptyChart(el, "No syscalls in the window yet");
+	const W = el.clientWidth, rowH = 24, H = top.length * rowH;
+	const labelW = 110, valueW = 64, barW = W - labelW - valueW;
+	const max = top[0][1];
+	let out = "";
+	top.forEach(([nr, c], k) => {
+		const y = k * rowH;
+		const w = Math.max((c / max) * barW, 2);
+		out += `<text x="${labelW - 8}" y="${y + 16}" font-size="12" fill="${cssVar("--text-primary")}" text-anchor="end">${esc(sysName(nr))}</text>`;
+		out += `<path d="M${labelW},${y + 5}h${w - 4}a4,4 0 0 1 4,4v6a4,4 0 0 1 -4,4h${-(w - 4)}z" fill="${cssVar("--syscalls")}" data-k="${k}"/>`;
+		out += `<text x="${labelW + w + 6}" y="${y + 16}" font-size="12" fill="${cssVar("--text-secondary")}">${fmtInt(c)}</text>`;
+	});
+	el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" aria-label="Bar chart of the most frequent syscalls">${out}</svg>`;
+	el.onmousemove = (e) => {
+		const k = e.target.dataset.k;
+		if (k === undefined) return hideTip();
+		const [nr, c] = top[+k];
+		showTip(e, `<div class="t">${esc(sysName(nr))} (#${esc(nr)})</div>` + tipRow(null, "calls", fmtInt(c)));
+	};
+	el.onmouseleave = hideTip;
+}
+
+/* ---------- tiles, alerts, table ---------- */
+
+function splitBar(target, legend, parts) {
+	const total = parts.reduce((a, p) => a + p.v, 0);
+	target.innerHTML = total > 0
+		? parts.filter((p) => p.v > 0).map((p) =>
+			`<span style="flex:${p.v};background:${cssVar(p.color)}" title="${esc(p.label)}"></span>`).join("")
+		: `<span style="flex:1;background:${cssVar("--grid")}"></span>`;
+	if (legend)
+		legend.innerHTML = parts.map((p) =>
+			`<span><i style="background:${cssVar(p.color)}"></i>${esc(p.label)} ${total > 0 ? Math.round(100 * p.v / total) + "%" : "–"}</span>`).join("");
+}
+
+function renderTiles() {
+	const s = samples[samples.length - 1];
+	$("target").textContent = pid ? `PID ${pid}` + (s ? ` · interval ${s.interval_ms || 1000} ms` : "") : "no target yet";
+	if (!s) return;
+	$("kRate").textContent = fmtInt(perSec(s, s.syscall_count));
+	$("kErr").textContent = fmtInt(perSec(s, s.syscall_errors));
+	$("kErrNote").textContent = `${fmtInt(s.unmatched_exits)} unmatched exits, ${fmtInt(s.start_failures)} start failures`;
+	$("kAlerts").textContent = fmtInt(alertCount);
+	$("kAlertsNote").textContent = droppedCount ? `${fmtInt(droppedCount)} dropped (ring buffer full)` : "none dropped";
+	splitBar($("kSplit"), $("kSplitLegend"),
+		STATES.map((st) => ({ v: stateMs(s, st.key), color: st.color, label: st.short || st.label })));
+}
+
+function addAlertRow(a) {
+	$("alertsEmpty").style.display = "none";
+	const parts = STATES.map((st) => ({ v: a.syscall_time_ns[st.key], color: st.color, label: st.short || st.label }));
+	const dom = parts.reduce((m, p) => (p.v > m.v ? p : m), parts[0]);
+	const share = a.duration_ns ? Math.round(100 * dom.v / a.duration_ns) : 0;
+	const li = document.createElement("li");
+	li.innerHTML = `<div class="row1"><span class="name">${esc(sysName(a.syscall))}</span>
+		<span class="time">${fmtTime(tsMs(a))} · tid ${esc(a.tid)}${a.ret < 0 ? " · error " + esc(a.ret) : ""}</span>
+		<span class="dur">${fmtDur(a.duration_ns)}</span></div>
+		<div class="split"></div>
+		<div class="verdict">Mostly <b>${esc(dom.label === "On CPU" ? "on CPU" : dom.label)}</b> (${share}%): ${parts.map((p) => esc(p.label) + " " + fmtDur(p.v)).join(", ")}</div>`;
+	splitBar(li.querySelector(".split"), null, parts);
+	const list = $("alerts");
+	list.prepend(li);
+	while (list.children.length > 100) list.lastChild.remove();
+}
+
+function renderTable() {
+	const rows = samples.slice(-20).reverse();
+	$("table").innerHTML = `<tr><th>Time</th><th>Syscalls/s</th><th>Errors/s</th><th>On CPU ms/s</th><th>Runnable ms/s</th><th>Blocked ms/s</th><th>&lt;10 &micro;s</th><th>&ge;1 ms</th></tr>` +
+		rows.map((s) => `<tr><td>${fmtTime(tsMs(s))}</td><td>${fmtInt(perSec(s, s.syscall_count))}</td><td>${fmtInt(perSec(s, s.syscall_errors))}</td>` +
+			STATES.map((st) => `<td>${fmtMs(perSec(s, stateMs(s, st.key)))}</td>`).join("") +
+			`<td>${fmtInt(s.syscall_duration_histogram[0])}</td><td>${fmtInt(s.syscall_duration_histogram[3] + s.syscall_duration_histogram[4])}</td></tr>`).join("");
+}
+
+function render() {
+	renderTiles();
+	renderHeatmap();
+	renderStates();
+	renderRate();
+	renderTop();
+	renderTable();
+}
+
+function renderLegends() {
+	$("stateLegend").innerHTML = STATES.map((st) =>
+		`<span><i style="background:${cssVar(st.color)}"></i>${esc(st.label)}</span>`).join("");
+}
+
+/* ---------- sources: live stream or replay ---------- */
+
+function setStatus(text, isLive) {
+	$("statusText").textContent = text;
+	$("status").classList.toggle("live", !!isLive);
+}
+
+function stopSources() {
+	if (live) { live.close(); live = null; }
+	if (replay) { clearTimeout(replay.timer); replay = null; }
+}
+
+function startLive() {
+	stopSources();
+	resetData();
+	setStatus("Waiting for observer", false);
+	live = new EventSource("/api/live");
+	live.onmessage = (e) => {
+		if (paused) return;
+		try { onLine(JSON.parse(e.data)); } catch (err) { return; }
+		setStatus("LIVE", true);
+	};
+	live.addEventListener("reset", () => resetData());
+	live.onerror = () => setStatus("Reconnecting", false);
+}
+
+async function startReplay(name) {
+	stopSources();
+	resetData();
+	setStatus("Loading", false);
+	const res = await fetch("/api/file?name=" + encodeURIComponent(name));
+	if (!res.ok) return setStatus("Cannot read " + name, false);
+	const lines = (await res.text()).split("\n").filter((l) => l.trim());
+	const objs = [];
+	for (const l of lines) { try { objs.push(JSON.parse(l)); } catch (err) { /* skip partial lines */ } }
+	replay = { objs, pos: 0, timer: null };
+	stepReplay();
+}
+
+function stepReplay() {
+	if (!replay) return;
+	const speed = Number($("speed").value);
+	if (paused) { replay.timer = setTimeout(stepReplay, 200); return; }
+	if (speed === 0) {
+		while (replay.pos < replay.objs.length) onLine(replay.objs[replay.pos++]);
+	} else {
+		/* Feed alerts immediately, then one interval sample per tick. */
+		let delay = 0;
+		while (replay.pos < replay.objs.length) {
+			const o = replay.objs[replay.pos++];
+			onLine(o);
+			if (!o.event) { delay = (o.interval_ms || 1000) / speed; break; }
+		}
+		if (replay.pos < replay.objs.length) {
+			setStatus(`REPLAY ${speed}× · ${replay.pos}/${replay.objs.length}`, false);
+			replay.timer = setTimeout(stepReplay, delay);
+			return;
+		}
+	}
+	setStatus("Replay done", false);
+}
+
+$("source").onchange = () => {
+	const v = $("source").value;
+	if (v === "__live__") startLive(); else startReplay(v);
+};
+$("speed").onchange = () => { if (replay && replay.pos >= replay.objs.length) startReplay($("source").value); };
+$("pause").onclick = () => {
+	paused = !paused;
+	$("pause").textContent = paused ? "Resume" : "Pause";
+};
+$("theme").onclick = () => {
+	const dark = document.documentElement.dataset.theme === "dark";
+	document.documentElement.dataset.theme = dark ? "light" : "dark";
+	$("theme").textContent = dark ? "Dark" : "Light";
+	renderLegends();
+	render();
+	for (const li of $("alerts").children) li.remove();
+	alerts.slice().reverse().forEach(addAlertRow);
+};
+window.addEventListener("resize", markDirty);
+
+async function init() {
+	renderLegends();
+	render();
+	try { names = await (await fetch("/api/syscalls")).json(); } catch (err) { names = {}; }
+	const info = await (await fetch("/api/files")).json();
+	const sel = $("source");
+	if (info.live) sel.add(new Option("Live: " + info.live, "__live__"));
+	for (const f of info.files) sel.add(new Option("Replay: " + f.replace(/\.json$/, ""), f));
+	const want = new URLSearchParams(location.search).get("file");
+	if (want && info.files.includes(want)) sel.value = want;
+	else if (!info.live && info.files.includes("cpu-intensive-net-consumer.json")) sel.value = "cpu-intensive-net-consumer.json";
+	sel.onchange();
+}
+init();
+</script>
+</body>
+</html>
