@@ -167,9 +167,37 @@ static void print_sample(pid_t pid, const struct syscall_stats *s, int interval_
 	fflush(stdout);
 }
 
+static int handle_alert(void *ctx, void *data, size_t size) {
+	const struct syscall_alert *alert = data;
+	const pid_t *pid_ptr = (pid_t*)ctx;
+	struct timespec now;
+	long long now_ms;
+
+	(void) size;
+
+	clock_gettime(CLOCK_REALTIME, &now);
+	now_ms = (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+
+	printf("{\"event\":\"syscall_alert\"");
+	printf(",\"timestamp\":%lld", (long long)now.tv_sec);
+	printf(",\"timestamp_ms\":%lld", now_ms);
+	printf(",\"pid\":%d", *pid_ptr);
+	printf(",\"tid\":%u", alert->thread_id);
+	printf(",\"syscall\":%d", alert->syscall_number);
+	printf(",\"ret\":%lld", (long long)alert->return_value);
+	printf(",\"duration_ns\":%llu",
+	       (unsigned long long)alert->duration_ns);
+	printf(",\"syscall_time_ns\":{\"on_cpu\":%llu,\"runnable\":%llu,\"blocked\":%llu}}\n",
+	       (unsigned long long)alert->on_cpu_ns,
+	       (unsigned long long)alert->runnable_ns,
+	       (unsigned long long)alert->blocked_ns);
+	fflush(stdout);
+	return 0;
+}
+
 static void usage(const char *prog)
 {
-	fprintf(stderr, "Usage: %s [-i interval_ms] [-o output_file] PID\n",
+	fprintf(stderr, "Usage: %s [-i interval_ms] [-o output_file] [-t threshold_us] PID\n",
 		prog);
 }
 
@@ -178,15 +206,17 @@ int main(int argc, char **argv)
 	struct syscall_stats prev = {0}, cur, delta;
 	struct syscall_stats *percpu = NULL;
 	struct observer_bpf *skel = NULL;
+	struct ring_buffer *rb = NULL;
 	int ret = 1;
 	int ncpus;
 	pid_t pid;
 	int err;
 	int interval_ms = 1000;
+	int threshold_us = 0;
 	const char *output_name = NULL;
 
 	int arg;
-	while ((arg = getopt(argc, argv, "i:o:h")) != -1) {
+	while ((arg = getopt(argc, argv, "t:i:o:h")) != -1) {
 		switch (arg) {
 		case 'i':
 			if (parse_interval(optarg, &interval_ms)) {
@@ -197,6 +227,13 @@ int main(int argc, char **argv)
 			break;
 		case 'o':
 			output_name = optarg;
+			break;
+		case 't':
+			if (parse_interval(optarg, &threshold_us)) {
+				fprintf(stderr, "Invalid threshold: %s\n", optarg);
+				usage(argv[0]);
+				return 1;
+			}
 			break;
 		case 'h':
 			usage(argv[0]);
@@ -238,6 +275,7 @@ int main(int argc, char **argv)
 		goto out;
 	}
 	skel->rodata->target_tgid = pid;
+	skel->rodata->alert_threshold_ns = (__u64)threshold_us * 1000;
 
 	err = observer_bpf__load(skel);
 	if (!err)
@@ -245,6 +283,14 @@ int main(int argc, char **argv)
 	if (err) {
 		fprintf(stderr, "Failed to load/attach BPF programs: %s\n",
 			strerror(-err));
+		goto out;
+	}
+
+	rb = ring_buffer__new(bpf_map__fd(skel->maps.alerts), handle_alert,
+			      &pid, NULL);
+	if (!rb) {
+		fprintf(stderr, "Failed to create ring buffer: %s\n",
+			strerror(errno));
 		goto out;
 	}
 
@@ -260,6 +306,13 @@ int main(int argc, char **argv)
 		if (stopping)
 			break; /* don't emit a partial interval */
 
+		err = ring_buffer__consume(rb);
+		if (err < 0) {
+			fprintf(stderr, "Failed to read alerts: %s\n",
+				strerror(-err));
+			goto out;
+		}
+
 		err = read_totals(skel->maps.stats, percpu, ncpus, &cur);
 		if (err) {
 			fprintf(stderr, "Failed to read stats: %s\n",
@@ -274,6 +327,7 @@ int main(int argc, char **argv)
 	ret = 0;
 
 out:
+	ring_buffer__free(rb);
 	observer_bpf__destroy(skel);
 	free(percpu);
 	return ret;
