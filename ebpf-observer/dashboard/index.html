@@ -127,7 +127,7 @@ button { cursor: pointer; }
 
 /* ---------- layout ---------- */
 main { max-width: 1480px; margin: 0 auto; padding: 22px 28px 12px; display: grid; gap: 18px; }
-.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+.kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 18px; }
 .grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 18px; }
 .card {
 	background: var(--surface);
@@ -154,7 +154,7 @@ main { max-width: 1480px; margin: 0 auto; padding: 22px 28px 12px; display: grid
 .chart { position: relative; width: 100%; }
 .chart svg { display: block; width: 100%; overflow: visible; }
 .empty { color: var(--text-secondary); font-size: 13px; padding: 28px 8px; text-align: center; }
-.span-rows { grid-row: span 2; display: flex; flex-direction: column; }
+.span-rows { grid-row: span 3; display: flex; flex-direction: column; }
 
 /* ---------- alerts ---------- */
 #alerts { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; max-height: 580px; }
@@ -283,6 +283,11 @@ footer .states i { display: inline-block; width: 8px; height: 8px; border-radius
 			<div class="note" id="kRateNote">latest interval</div>
 		</div>
 		<div class="card tile">
+			<div class="label">CPU usage</div>
+			<div class="value"><span id="kCpu">&ndash;</span><span class="unit">%</span></div>
+			<div class="note" id="kCpuNote">latest interval</div>
+		</div>
+		<div class="card tile">
 			<div class="label">Where syscall time went</div>
 			<div class="split" id="kSplit"></div>
 			<div class="legend" id="kSplitLegend"></div>
@@ -319,6 +324,12 @@ footer .states i { display: inline-block; width: 8px; height: 8px; border-radius
 			<p class="sub">Milliseconds per second of wall time, by thread state</p>
 			<div class="legend" id="stateLegend"></div>
 			<div class="chart" id="stateChart"></div>
+		</article>
+
+		<article class="card">
+			<h2>CPU usage</h2>
+			<p class="sub">CPU time of the whole process per second of wall time, user and kernel mode; 100% is one full CPU</p>
+			<div class="chart" id="cpuChart"></div>
 		</article>
 
 		<article class="card">
@@ -394,6 +405,8 @@ function fmtTime(ms) {
 function tsMs(s) { return s.timestamp_ms != null ? s.timestamp_ms : s.timestamp * 1000; }
 function perSec(s, v) { return v * 1000 / (s.interval_ms || 1000); }
 function stateMs(s, key) { return s.syscall_time_ns ? s.syscall_time_ns[key] / 1e6 : 0; }
+function hasCpu(s) { return s.cpu_percent != null; }
+function fmtPct(p) { return p < 10 ? p.toFixed(1) : fmtInt(p); }
 function niceMax(v) {
 	if (v <= 0) return 1;
 	const p = Math.pow(10, Math.floor(Math.log10(v)));
@@ -616,6 +629,38 @@ function renderRate() {
 	};
 }
 
+function renderCpu() {
+	const el = $("cpuChart");
+	if (!samples.length) return emptyChart(el, "Waiting for data…");
+	if (!samples.some(hasCpu)) return emptyChart(el, "No CPU data in this file (recorded before cpu_percent was added)");
+	const H = 200;
+	const vals = samples.map((s) => (hasCpu(s) ? s.cpu_percent : 0));
+	const yMax = niceMax(Math.max(100, ...vals));
+	const f = lineFrame(el, H, yMax, "%");
+	let d = "";
+	vals.forEach((v, i) => { d += (i ? "L" : "M") + f.xOf(i) + "," + f.yOf(v); });
+	el.innerHTML = `<svg viewBox="0 0 ${f.W} ${H}" height="${H}" aria-label="Line chart of CPU usage">
+		${f.grid}<path d="${d}" fill="none" stroke="${cssVar("--series-1")}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+		<circle id="cpuDot" r="4.5" fill="${cssVar("--series-1")}" stroke="${cssVar("--surface")}" stroke-width="2" visibility="hidden"/>${f.xLabels}</svg>`;
+	el.onmousemove = (e) => {
+		const i = hoverIndex(e, el, f);
+		const s = samples[i];
+		const dot = el.querySelector("#cpuDot");
+		dot.setAttribute("cx", f.xOf(i));
+		dot.setAttribute("cy", f.yOf(vals[i]));
+		dot.setAttribute("visibility", "visible");
+		showTip(e, `<div class="t">${fmtTime(tsMs(s))}</div>` +
+			(hasCpu(s)
+				? tipRow(null, "CPU", fmtPct(s.cpu_percent) + "%") + tipRow(null, "CPU time so far", fmtMs(s.cpu_time_ms) + " ms")
+				: tipRow(null, "CPU", "–")));
+	};
+	el.onmouseleave = () => {
+		hideTip();
+		const dot = el.querySelector("#cpuDot");
+		if (dot) dot.setAttribute("visibility", "hidden");
+	};
+}
+
 function renderTop() {
 	const el = $("topChart");
 	const totals = new Map();
@@ -663,6 +708,8 @@ function renderTiles() {
 	$("target").textContent = pid ? `PID ${pid}` + (s ? ` · interval ${s.interval_ms || 1000} ms` : "") : "no target yet";
 	if (!s) return;
 	$("kRate").textContent = fmtInt(perSec(s, s.syscall_count));
+	$("kCpu").textContent = hasCpu(s) ? fmtPct(s.cpu_percent) : "–";
+	$("kCpuNote").textContent = hasCpu(s) ? `${fmtMs(s.cpu_time_ms)} ms CPU time so far` : "not in this file";
 	$("kErr").textContent = fmtInt(perSec(s, s.syscall_errors));
 	$("kErrNote").textContent = `${fmtInt(s.unmatched_exits)} unmatched exits, ${fmtInt(s.start_failures)} start failures`;
 	$("kAlerts").textContent = fmtInt(alertCount);
@@ -690,8 +737,8 @@ function addAlertRow(a) {
 
 function renderTable() {
 	const rows = samples.slice(-20).reverse();
-	$("table").innerHTML = `<tr><th>Time</th><th>Syscalls/s</th><th>Errors/s</th><th>On CPU ms/s</th><th>Runnable ms/s</th><th>Blocked ms/s</th><th>&lt;10 &micro;s</th><th>&ge;1 ms</th></tr>` +
-		rows.map((s) => `<tr><td>${fmtTime(tsMs(s))}</td><td>${fmtInt(perSec(s, s.syscall_count))}</td><td>${fmtInt(perSec(s, s.syscall_errors))}</td>` +
+	$("table").innerHTML = `<tr><th>Time</th><th>Syscalls/s</th><th>Errors/s</th><th>CPU %</th><th>On CPU ms/s</th><th>Runnable ms/s</th><th>Blocked ms/s</th><th>&lt;10 &micro;s</th><th>&ge;1 ms</th></tr>` +
+		rows.map((s) => `<tr><td>${fmtTime(tsMs(s))}</td><td>${fmtInt(perSec(s, s.syscall_count))}</td><td>${fmtInt(perSec(s, s.syscall_errors))}</td><td>${hasCpu(s) ? fmtPct(s.cpu_percent) : "–"}</td>` +
 			STATES.map((st) => `<td>${fmtMs(perSec(s, stateMs(s, st.key)))}</td>`).join("") +
 			`<td>${fmtInt(s.syscall_duration_histogram[0])}</td><td>${fmtInt(s.syscall_duration_histogram[3] + s.syscall_duration_histogram[4])}</td></tr>`).join("");
 }
@@ -700,6 +747,7 @@ function render() {
 	renderTiles();
 	renderHeatmap();
 	renderStates();
+	renderCpu();
 	renderRate();
 	renderTop();
 	renderTable();
