@@ -15,12 +15,15 @@ STATE_NAMES = ["on_cpu", "runnable", "blocked"]
 STATE_COLORS = ["tab:green", "tab:orange", "tab:red"]
 
 SYSCALL_NAMES = {
-    0: "read", 1: "write", 2: "open", 3: "close", 7: "poll", 9: "mmap",
-    17: "pread64", 18: "pwrite64", 20: "writev", 23: "select", 24: "sched_yield",
-    35: "nanosleep", 41: "socket", 42: "connect", 43: "accept", 44: "sendto",
-    45: "recvfrom", 46: "sendmsg", 47: "recvmsg", 202: "futex", 228: "clock_gettime",
-    230: "clock_nanosleep", 232: "epoll_wait", 257: "openat", 270: "pselect6",
-    271: "ppoll", 281: "epoll_pwait", 288: "accept4", 299: "recvmmsg", 307: "sendmmsg",
+    0: "read", 1: "write", 2: "open", 3: "close", 7: "poll", 8: "lseek", 9: "mmap",
+    10: "mprotect", 11: "munmap", 13: "rt_sigaction", 14: "rt_sigprocmask",
+    17: "pread64", 18: "pwrite64", 19: "readv", 20: "writev", 23: "select",
+    24: "sched_yield", 35: "nanosleep", 41: "socket", 42: "connect", 43: "accept",
+    44: "sendto", 45: "recvfrom", 46: "sendmsg", 47: "recvmsg", 56: "clone",
+    72: "fcntl", 73: "flock", 74: "fsync", 75: "fdatasync", 202: "futex",
+    228: "clock_gettime", 230: "clock_nanosleep", 232: "epoll_wait", 257: "openat",
+    270: "pselect6", 271: "ppoll", 281: "epoll_pwait", 288: "accept4",
+    299: "recvmmsg", 307: "sendmmsg",
 }
 
 TOP_SYSCALLS = 8
