@@ -4,6 +4,13 @@
 #   ipc:      shm | unix | net
 #   role:     consumer (default) | producer
 # Output:     results/<workload>-<ipc>-<role>.json (one JSON object per line)
+#
+# Optional environment (CPU pinning with taskset, workloads are unchanged):
+#   CONSUMER_CPUS  CPU list for the consumer, e.g. 7
+#   OTHER_CPUS     CPU list for the producer and the observer, e.g. 0-6
+#   CONSUMER_CGROUP  cgroup v2 directory the consumer is moved into, e.g. an
+#                    isolated cpuset partition (see run_isolation_bench.sh)
+#   OUT            output file instead of the default path above
 
 set -euo pipefail
 
@@ -44,8 +51,14 @@ cd "$root"
 bazel build //... >/dev/null
 
 bin=$root/bazel-bin
-out=$root/results/$workload-$ipc-$role.json
-mkdir -p "$root/results"
+out=${OUT:-$root/results/$workload-$ipc-$role.json}
+mkdir -p "$(dirname "$out")"
+
+# taskset execs the binary, so the PID the observer watches stays the same.
+consumer_pin=()
+other_pin=()
+[ -n "${CONSUMER_CPUS:-}" ] && consumer_pin=(taskset -c "$CONSUMER_CPUS")
+[ -n "${OTHER_CPUS:-}" ] && other_pin=(taskset -c "$OTHER_CPUS")
 
 pids=()
 cleanup() {
@@ -57,19 +70,23 @@ trap cleanup EXIT
 # Workloads open their input files relative to the variant directory.
 cd "$root/$workload/$dir"
 
-bash -c 'sleep 5; exec "$@"' _ "$bin/$workload/$prefix-$ipc-producer" >/dev/null &
+bash -c 'sleep 5; exec "$@"' _ "${other_pin[@]}" "$bin/$workload/$prefix-$ipc-producer" >/dev/null &
 producer=$!
 pids+=("$producer")
 sleep 0.5
 
-bash -c 'sleep 5; exec "$@"' _ "$bin/$workload/$prefix-$ipc-consumer" >/dev/null &
+bash -c 'sleep 5; exec "$@"' _ "${consumer_pin[@]}" "$bin/$workload/$prefix-$ipc-consumer" >/dev/null &
 consumer=$!
 pids+=("$consumer")
+# Moved while the wrapper sleeps; the consumer binary inherits the cgroup.
+if [ -n "${CONSUMER_CGROUP:-}" ]; then
+	echo "$consumer" | $sudo tee "$CONSUMER_CGROUP/cgroup.procs" >/dev/null
+fi
 
 target=$producer
 [ "$role" = consumer ] && target=$consumer
 
-$sudo "$bin/observer/observer" "$target" >"$out" &
+$sudo "${other_pin[@]}" "$bin/observer/observer" "$target" >"$out" &
 pids+=("$!")
 
 wait "$consumer" "$producer" || true

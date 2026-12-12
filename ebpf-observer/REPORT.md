@@ -140,6 +140,31 @@ The shared-memory consumer made 48 calls, compared with 147 for each socket cons
 
 For a follow-up experiment, we would use a longer feed and time the interval from the first record to the last. We would also give all three CPU variants the same number of values, batch size and receive strategy. That would make it easier to separate the cost of IPC from the work done by the application.
 
+### Noisy neighbours and how to get rid of them
+
+A trading process rarely has the machine to itself. When other processes keep the CPUs busy, a consumer whose data is ready may still have to wait for a CPU. The observer reports this wait as **runnable** time. The standard remedy is to give the latency-sensitive process a core of its own. We wanted the tool to do more than find the problem: it should also show whether the remedy works.
+
+We ran the `io-intensive` TCP consumer four times on an 8-CPU machine with `./run_isolation_bench.sh`. The workloads were not modified. Only the way they were started changed.
+
+| Run | Setup | Calls | On CPU (ms) | Runnable (ms) | Blocked (ms) | Runnable share of non-blocked time |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| idle | nothing else running | 30,117 | 407.46 | 42.21 | 28,269.83 | 9.4% |
+| stress | 8 `yes` processes on any CPU | 30,117 | 230.64 | 547.73 | 24,960.32 | 70.4% |
+| pinned | `yes`, producer and observer limited to CPUs 0–6 with `taskset`, consumer on CPU 7 | 30,245 | 248.12 | 522.44 | 24,712.57 | 67.8% |
+| isolated | CPU 7 as an isolated cgroup v2 cpuset partition holding only the consumer, `yes` unpinned | 30,117 | 167.36 | 15.65 | 23,799.35 | 8.5% |
+
+All four runs come from one session. The consumer spends 97–99% of its syscall time blocked, mostly waiting for `fsync` and the disk. The blocked totals vary between sessions with the disk, so we compare the runnable column. The pinned run has 128 more calls because `taskset` makes its own syscalls before it execs the consumer under the same PID.
+
+**Stress.** Runnable time grew about thirteen times, from 42 ms to 548 ms. When the consumer wakes up after a write, the CPUs are busy, so it waits in the run queue.
+
+**Pinned.** This is the remedy most people try first, and it barely helped (522 ms). `taskset` only restricts the processes we start. Everything else on the desktop can still run anywhere. We sampled `/proc` while the `yes` processes were pinned to CPUs 0–6, without the consumer. CPU 7 went from 1.2% busy to 16.1% busy: editor, browser and D-Bus threads moved onto the only core with spare capacity. Pinning did not remove the neighbours. It gathered them on the consumer's core.
+
+**Isolated.** An isolated cpuset partition removes CPU 7 from every other cgroup on the system, and the kernel stops load balancing onto it. Runnable time fell to 15.65 ms, below even the idle run, probably because in the idle run the consumer still shared its CPU with the rest of the desktop. The `yes` processes ran unpinned here, exactly as in the stress run. The kernel kept them off CPU 7 without being asked.
+
+We also tested a wrong explanation along the way. A lone core falls into deep idle states (C2 and C3 have exit latencies of 253 µs and 1,048 µs on this machine), and waking it is counted as runnable time. In an earlier session we disabled those states on CPU 7 for a pinned run. Runnable time went up, from 984 ms to 1,372 ms, so C-states were not the cause. That trace is kept as `results/isolation/io-intensive-net-pinned-nocstate.json` and appears in `plots/isolation/`.
+
+Isolation is not complete. Per-CPU kernel threads, interrupts and the ext4 journal thread can still run on an isolated CPU. Production systems usually combine a cpuset partition with `isolcpus=`, `nohz_full=` and interrupt affinity. For this workload the cpuset partition alone was enough to bring the wait for a CPU back to the idle level.
+
 ## Reproducing an experiment
 
 Use Linux with kernel BTF and eBPF tracing support, a C toolchain, Clang with BPF support, bpftool, libbpf development files and Bazel (version 9.3.3 in `.bazelversion`). Plotting requires Python 3 and Matplotlib. Run these commands from the repository root. Preserve previous results before repeating a scenario because the script overwrites its output.
@@ -165,5 +190,7 @@ sudo ./bazel-bin/observer/observer -i 250 -o sample.json 12345
 ### CPU pressure and plots
 
 Run `./run_stress_bench.sh 4 120` to start four competing `yes` processes per scenario with a 120-second timeout. Defaults are one worker per available CPU and 120 seconds. The script runs all nine consumer combinations, temporarily saves existing baseline files, moves new measurements into `results/stress/`, restores the originals and generates `plots/stress/`. A timeout can leave partial data. The timeout includes the build and startup delays.
+
+Run `./run_isolation_bench.sh [workload] [ipc] [hogs]` for the noisy-neighbour experiment. Defaults are `io-intensive net` and one `yes` process per CPU. It does the idle, stress, pinned and isolated runs, saves them to `results/isolation/`, prints the summary table and generates `plots/isolation/`. The isolated run needs cgroup v2 with the `cpuset` controller enabled at the root. The script creates `/sys/fs/cgroup/ebpf-isolated` for that run and removes it on exit, including after Ctrl-C. `run.sh` accepts the same settings through environment variables: `CONSUMER_CPUS` and `OTHER_CPUS` for `taskset` lists, `CONSUMER_CGROUP` for a cgroup the consumer is moved into, and `OUT` for the output file.
 
 `plot_results.py` reads the selected folder and generates PNGs. Use `syscall_rate.png` and `syscall_total.png` to compare activity, then `top_syscalls.png` to identify frequent operations. Check `duration_hist.png` for long calls and `syscall_states.png` and `syscall_time_over_time.png` for where time accumulated. Review `errors.png` for negative returns and tracking problems. Some plots depend on available fields.
