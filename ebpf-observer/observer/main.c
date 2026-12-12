@@ -44,6 +44,9 @@ static void stats_add(struct syscall_stats *dst,
 	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
 		dst->duration_hist[b] += src->duration_hist[b];
 
+	for (int id = 0; id < SYSCALL_LIMIT_NR; id++)
+		dst->syscall_counts[id] += src->syscall_counts[id];
+
 	dst->errors += src->errors;
 	dst->unmatched_exits += src->unmatched_exits;
 	dst->start_failures += src->start_failures;
@@ -56,6 +59,9 @@ static void stats_sub(struct syscall_stats *dst,
 
 	for (int i = 0; i < SYSCALL_HIST_BUCKETS; i++)
 		dst->duration_hist[i] -= src->duration_hist[i];
+
+	for (int id = 0; id < SYSCALL_LIMIT_NR; id++)
+		dst->syscall_counts[id] -= src->syscall_counts[id];
 
 	dst->errors -= src->errors;
 	dst->start_failures -= src->start_failures;
@@ -106,7 +112,19 @@ static void print_sample(pid_t pid, const struct syscall_stats *s)
 	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
 		printf("%s%llu", b ? "," : "",
 			   (unsigned long long)s->duration_hist[b]);
-	printf("]}\n");
+	printf("]");
+	printf(",\"syscalls\":{");
+	int is_first = 1;
+	for (int id = 0; id < SYSCALL_LIMIT_NR; id++) {
+		if (!s->syscall_counts[id])
+			continue;
+		if (!is_first)
+			printf(",");
+		is_first = 0;
+		printf("\"%llu\":%llu", (unsigned long long)id,
+			   (unsigned long long)s->syscall_counts[id]);
+	}
+	printf("}}\n");
 	fflush(stdout);
 }
 

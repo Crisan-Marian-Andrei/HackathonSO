@@ -5,6 +5,9 @@
 /* <10us, <100us, <1ms, <10ms, >=10ms */
 #define SYSCALL_HIST_BUCKETS 5
 
+/* Syscall numbers from 0 to 511 */
+#define SYSCALL_LIMIT_NR 512
+
 struct syscall_stats {
 	/* Completed syscalls, bucketed by duration. */
 	__u64 duration_hist[SYSCALL_HIST_BUCKETS];
@@ -14,6 +17,9 @@ struct syscall_stats {
 	__u64 unmatched_exits;
 	/* Entry timestamps that could not be stored. */
 	__u64 start_failures;
+
+	/* Completed syscalls, indexed by syscall number. */
+	__u64 syscall_counts[SYSCALL_LIMIT_NR];
 };
 
 #endif /* OBSERVER_H */
