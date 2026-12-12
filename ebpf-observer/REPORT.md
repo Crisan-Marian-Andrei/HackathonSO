@@ -167,6 +167,113 @@ We also tested a wrong explanation along the way. A lone core falls into deep id
 
 Isolation is not complete. Per-CPU kernel threads, interrupts and the ext4 journal thread can still run on an isolated CPU. Production systems usually combine a cpuset partition with `isolcpus=`, `nohz_full=` and interrupt affinity. For this workload the cpuset partition alone was enough to bring the wait for a CPU back to the idle level.
 
+## Additional tasks
+
+### 1. Invariant checks (`test.sh`)
+
+#### What it does
+
+`test.sh` checks that every observer trace is internally consistent. On each interval sample it requires that (a) the five histogram buckets add up to `syscall_count` and (b) `start_failures` is 0. It also requires (d) that every non-empty line is a valid JSON object. Any of these makes the file FAIL and the script exit with code 1. Rule (c), `unmatched_exits > 0` after the first active sample, is only a WARN: new threads and child processes can also exit syscalls they never entered under the observer. Alert lines only need to be valid JSON.
+
+#### How it was measured
+
+`./test.sh` with no arguments reads `results/*.json`, and a file without interval samples fails there. Paths given as arguments are searched recursively, and files in another format are skipped. We ran it on the 18 top-level files and on `results/isolation/` and `results/experiments/`. To check that it really catches errors, we also ran it on synthetic files, one per rule.
+
+#### Example output
+
+```text
+$ ./test.sh
+PASS results/cpu-intensive-net-consumer.json (24 samples)
+...
+PASS results/market-data-unix-producer.json (6 samples)
+
+18 passed, 0 warnings, 0 failed, 0 skipped
+
+$ ./test.sh results/isolation results/experiments
+...
+PASS results/experiments/e1-io-net-alerts.json (47 samples, 10000 alerts)
+PASS results/experiments/e3-observer.json (18 samples)
+
+7 passed, 0 warnings, 0 failed, 0 skipped
+```
+
+The synthetic files produced one line per rule:
+
+```text
+FAIL a-hist.json (2 samples)
+     line 2: (a) histogram sum 3 != syscall_count 4
+FAIL b-start.json (1 samples)
+     line 1: (b) start_failures = 2
+WARN c-late-unmatched.json (3 samples)
+     line 3: (c) unmatched_exits = 1 after the first active sample
+FAIL d-invalid.json (1 samples)
+     line 2: (d) invalid JSON: Expecting property name enclosed in double quotes
+```
+
+#### What it shows
+
+All 25 recorded traces (962 interval samples and 10,000 alerts) pass, and none produces a warning. The observer never lost an entry timestamp, since `start_failures` is 0 everywhere. Every completed call landed in exactly one histogram bucket. Each trace has exactly one unmatched exit (25 in total), always in the first active sample: the call that was already running when the observer attached.
+
+### 2. Comparison with existing tools
+
+#### What it does
+
+`run_tool_compare.sh` counts the syscalls of one consumer with four tools: our observer, `strace -c -f`, `perf trace -s` and `bpftrace`. All of them attach to the consumer's PID while the wrapper sleeps, before it execs the consumer binary. The scenarios are market-data/unix and cpu-intensive/net, the latter being the same scenario as Bogdan's E3.
+
+E3 (`results/experiments/e3-*`, described in `results/experiments/README.md`) ran the observer and `bpftrace` (exits only) on the same run and `strace -f -c` on a separate run that launched the consumer itself. We added `perf trace`, attached `strace` to the same PID as the other tools so the counts describe the same run, counted `sys_enter` as well as `sys_exit` in `bpftrace`, and added the market-data/unix scenario.
+
+#### How it was measured
+
+`perf trace` records no events while our observer is loaded. We checked this with one tool next to `perf trace` at a time: alone, with `strace` and with `bpftrace` it counted 195 calls of a test process, but with the observer it counted 0. We have not found which observer program causes this. Each scenario therefore runs twice, with `bpftrace` in both runs as the common reference:
+
+- run A: observer, `strace` and `bpftrace`;
+- run B: `perf trace` and `bpftrace`.
+
+The script saves the output in `results/tools/` and prints the totals. We then compared the counts per syscall.
+
+#### Example output
+
+```text
+$ ./run_tool_compare.sh
+--- cpu-intensive-net
+  observer              10047  run A, + 1 unmatched exit(s)
+  strace -c -f          10048  run A
+  perf trace -s         10047  run B
+  bpftrace, run A       10048  exits (10048 enters)
+  bpftrace, run B       10048  exits (10048 enters)
+--- market-data-unix
+  observer                147  run A, + 1 unmatched exit(s)
+  strace -c -f            148  run A
+  perf trace -s           147  run B
+  bpftrace, run A         148  exits (148 enters)
+  bpftrace, run B         148  exits (148 enters)
+```
+
+| Tool | market-data/unix | cpu-intensive/net | Why it differs from 148 / 10,048 exits |
+| --- | ---: | ---: | --- |
+| `bpftrace` (exits, both runs) | 148 | 10,048 | Reference: every `sys_exit` of the process |
+| `strace -c -f` | 148 | 10,048 | Same as the reference. It names `rt_sigreturn`, which the kernel reports with number -1 at exit |
+| observer | 147 + 1 unmatched | 10,047 + 1 unmatched | The first `wait4` of the wrapper started before the observer attached, so it has no entry timestamp and counts as `unmatched_exits` |
+| `perf trace -s` | 147 | 10,047 | Leaves out the exit numbered -1 (`rt_sigreturn`) |
+
+Only three syscalls differ between the tools, and the differences are identical in both scenarios:
+
+| Syscall | observer | `strace` | `bpftrace` A / B | `perf trace` |
+| --- | ---: | ---: | ---: | ---: |
+| `wait4` | 1 | 2 | 2 / 2 | 2 |
+| `rt_sigreturn` | – | 1 | – | 0 |
+| number -1 | – | – | 1 / 1 | – |
+
+#### What it shows
+
+On an identical run, the observer's count matches the established tools exactly once its one unmatched exit is added back. The two runs give exactly the same `bpftrace` totals, so the deterministic workloads also make separate runs comparable. The remaining differences come from what each tool can attribute, not from lost events:
+
+- **The call in progress at attach.** The wrapper's `wait4` started before the observer attached. The observer counts it separately as an unmatched exit instead of guessing its duration.
+- **`rt_sigreturn`.** The kernel reports it with number -1 at exit. Only `strace`, which decodes the call at entry, can name it. The observer counts it in `syscall_count` (10,047, while the per-syscall breakdown sums to 10,046) but leaves it out of `syscalls`. `perf trace` drops it completely.
+- **`exit_group`.** It never returns, so it has an enter and no exit. That is why `bpftrace` sees as many enters as exits: the missing enter of the first `wait4` and the extra enter of `exit_group` cancel out.
+
+The second `wait4` of the wrapper returns `ECHILD` (1 error in both `strace` and `perf trace`). It is part of the workload, not an effect of attaching `strace`. E3's separate `strace` run counted 10,039 calls because `strace` launched the consumer directly, without the `bash` wrapper.
+
 ## Reproducing an experiment
 
 Use Linux with kernel BTF and eBPF tracing support, a C toolchain, Clang with BPF support, bpftool, libbpf development files and Bazel (version 9.3.3 in `.bazelversion`). Plotting requires Python 3 and Matplotlib. Run these commands from the repository root. Preserve previous results before repeating a scenario because the script overwrites its output.
