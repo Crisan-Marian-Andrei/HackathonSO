@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Latency Radar &middot; who stole the microseconds?</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2040%2040%27%3E%3Ccircle%20cx%3D%2720%27%20cy%3D%2720%27%20r%3D%2718%27%20fill%3D%27%230d1520%27%20stroke%3D%27%23338ced%27%20stroke-width%3D%273%27/%3E%3Ccircle%20cx%3D%2720%27%20cy%3D%2720%27%20r%3D%2711%27%20fill%3D%27none%27%20stroke%3D%27%23338ced%27%20stroke-opacity%3D%27.5%27%20stroke-width%3D%272%27/%3E%3Cpath%20d%3D%27M20%2020L20%202A18%2018%200%200%201%2035.6%2011Z%27%20fill%3D%27%23338ced%27%20fill-opacity%3D%27.6%27/%3E%3Ccircle%20cx%3D%2728.5%27%20cy%3D%2710.5%27%20r%3D%273.5%27%20fill%3D%27%23e76624%27/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2016%2016%27%20shape-rendering%3D%27crispEdges%27%3E%3Crect%20width%3D%2716%27%20height%3D%2716%27%20fill%3D%27%230d1520%27/%3E%3Cpath%20fill%3D%27%23338ced%27%20d%3D%27M6,0h4v1H6zM4,1h2v1H4zM10,1h2v1H10zM3,2h1v1H3zM12,2h1v1H12zM2,3h1v1H2zM13,3h1v1H13zM2,4h1v1H2zM13,4h1v1H13zM1,5h1v1H1zM14,5h1v1H14zM1,6h1v1H1zM14,6h1v1H14zM0,7h1v1H0zM15,7h1v1H15zM0,8h1v1H0zM15,8h1v1H15zM1,9h1v1H1zM14,9h1v1H14zM1,10h1v1H1zM14,10h1v1H14zM2,11h1v1H2zM13,11h1v1H13zM2,12h1v1H2zM13,12h1v1H13zM3,13h1v1H3zM12,13h1v1H12zM4,14h2v1H4zM10,14h2v1H10zM6,15h4v1H6z%27/%3E%3Crect%20x%3D%2711%27%20y%3D%273%27%20width%3D%272%27%20height%3D%272%27%20fill%3D%27%23e76624%27/%3E%3C/svg%3E">
 <style>
 :root {
 	color-scheme: light;
@@ -226,29 +226,70 @@ footer .states i { display: inline-block; width: 8px; height: 8px; border-radius
 	.span-rows { grid-row: auto; }
 	.controls { margin-left: 0; }
 }
+/* ---------- pixel theme ---------- */
+:root {
+	--frame: #191919;
+	--hard: #9aa3ad;
+	--grid-px: rgba(51, 140, 237, 0.07);
+	--scan: rgba(0, 0, 0, 0.04);
+	--card-shadow: 0 -4px 0 0 var(--frame), 0 4px 0 0 var(--frame), -4px 0 0 0 var(--frame), 4px 0 0 0 var(--frame), 8px 8px 0 0 var(--hard);
+	--btn-shadow: 0 -2px 0 0 var(--frame), 0 2px 0 0 var(--frame), -2px 0 0 0 var(--frame), 2px 0 0 0 var(--frame), 3px 3px 0 0 var(--hard);
+}
+:root[data-theme="dark"] {
+	--frame: #4a4d52;
+	--hard: #26292d;
+	--grid-px: rgba(51, 140, 237, 0.10);
+	--scan: rgba(0, 0, 0, 0.35);
+}
+*, *::before, *::after { border-radius: 0 !important; }
+svg { shape-rendering: crispEdges; }
+svg text { font-family: "Courier New", ui-monospace, monospace; }
+body {
+	background:
+		linear-gradient(var(--grid-px) 1px, transparent 1px) 0 0 / 24px 24px,
+		linear-gradient(90deg, var(--grid-px) 1px, transparent 1px) 0 0 / 24px 24px,
+		var(--page);
+	font-family: "Courier New", ui-monospace, Menlo, Consolas, monospace;
+	-webkit-font-smoothing: none;
+}
+body::before {
+	content: "";
+	position: fixed;
+	inset: 0;
+	z-index: 4;
+	pointer-events: none;
+	background: repeating-linear-gradient(0deg, var(--scan) 0 1px, transparent 1px 3px);
+}
+.topbar { background: var(--page); backdrop-filter: none; -webkit-backdrop-filter: none; border-bottom: 4px solid var(--frame); }
+.logo { width: 48px; height: 48px; filter: drop-shadow(3px 3px 0 var(--hard)); }
+.logo .sweep { transform-box: view-box; transform-origin: 8px 8px; animation: sweep 4s steps(4) infinite; }
+@media (prefers-reduced-motion: reduce) { .logo .sweep, .pill.live .dot { animation: none; } }
+.brand h1 { font-family: "Press Start 2P", "Courier New", monospace; font-size: 15px; font-weight: 400; letter-spacing: 0; line-height: 1.5; text-transform: uppercase; }
+.brand h1 .thin { font-family: "Courier New", monospace; font-size: 13px; text-transform: none; }
+.tagline { font-size: 12px; }
+.controls { background: var(--surface); border: 0; box-shadow: var(--btn-shadow); padding: 6px; }
+select, button { background: var(--surface); border: 0; box-shadow: var(--btn-shadow); margin: 2px 4px; padding: 6px 12px; }
+select:hover, button:hover { background: var(--surface-2); }
+button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 0 var(--hard); }
+.pill { background: var(--surface); border: 0; box-shadow: var(--btn-shadow); letter-spacing: 0; margin: 2px 4px; }
+.pill.live .dot { animation-timing-function: steps(2, end); }
+.card { border: 0; box-shadow: var(--card-shadow); }
+.card h2 { font-family: "Press Start 2P", "Courier New", monospace; font-size: 11px; font-weight: 400; letter-spacing: 0; line-height: 1.6; text-transform: uppercase; }
+.tile .value { font-family: "Press Start 2P", "Courier New", monospace; font-size: 22px; font-weight: 400; letter-spacing: 0; }
+.tile .unit { font-family: "Courier New", monospace; font-size: 13px; font-weight: 600; }
+#tooltip { border: 0; background: var(--surface); box-shadow: var(--btn-shadow); }
 </style>
 </head>
 <body>
 <header class="topbar">
 	<div class="brand">
-		<svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
-	<defs>
-		<linearGradient id="lgRing" x1="0" y1="0" x2="1" y2="1">
-			<stop offset="0" stop-color="#338ced"/><stop offset="1" stop-color="#00a888"/>
-		</linearGradient>
-		<linearGradient id="lgSweep" x1="0" y1="1" x2="1" y2="0">
-			<stop offset="0" stop-color="#338ced" stop-opacity="0"/><stop offset="1" stop-color="#338ced" stop-opacity="0.75"/>
-		</linearGradient>
-	</defs>
-	<circle cx="20" cy="20" r="18" fill="#0d1520"/>
-	<circle cx="20" cy="20" r="12" fill="none" stroke="#338ced" stroke-opacity="0.35"/>
-	<circle cx="20" cy="20" r="6" fill="none" stroke="#338ced" stroke-opacity="0.35"/>
-	<path d="M20 2v36M2 20h36" stroke="#338ced" stroke-opacity="0.18"/>
-	<g class="sweep"><path d="M20 20L20 2A18 18 0 0 1 35.6 11Z" fill="url(#lgSweep)"/></g>
-	<circle cx="28.5" cy="10.5" r="2.4" fill="#e76624"/>
-	<circle cx="11" cy="25" r="1.6" fill="#00a888"/>
-	<circle cx="20" cy="20" r="1.8" fill="#efefef"/>
-	<circle cx="20" cy="20" r="18" fill="none" stroke="url(#lgRing)" stroke-width="2.5"/>
+		<svg class="logo" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+	<path fill="#338ced" d="M6,0h4v1H6zM4,1h2v1H4zM10,1h2v1H10zM3,2h1v1H3zM12,2h1v1H12zM2,3h1v1H2zM13,3h1v1H13zM2,4h1v1H2zM13,4h1v1H13zM1,5h1v1H1zM14,5h1v1H14zM1,6h1v1H1zM14,6h1v1H14zM0,7h1v1H0zM15,7h1v1H15zM0,8h1v1H0zM15,8h1v1H15zM1,9h1v1H1zM14,9h1v1H14zM1,10h1v1H1zM14,10h1v1H14zM2,11h1v1H2zM13,11h1v1H13zM2,12h1v1H2zM13,12h1v1H13zM3,13h1v1H3zM12,13h1v1H12zM4,14h2v1H4zM10,14h2v1H10zM6,15h4v1H6z"/>
+	<path fill="#338ced" fill-opacity=".35" d="M8,3h1v1H8zM8,5h1v1H8zM8,10h1v1H8zM8,12h1v1H8zM3,8h1v1H3zM5,8h1v1H5zM10,8h1v1H10zM12,8h1v1H12z"/>
+	<g class="sweep"><rect x="8" y="1" width="1" height="7" fill="#338ced" fill-opacity=".9"/><rect x="9" y="2" width="1" height="5" fill="#338ced" fill-opacity=".55"/><rect x="10" y="3" width="1" height="3" fill="#338ced" fill-opacity=".3"/></g>
+	<rect x="11" y="3" width="2" height="2" fill="#e76624"/>
+	<rect x="3" y="10" width="1" height="1" fill="#00a888"/>
+	<rect x="7" y="7" width="2" height="2" fill="#efefef"/>
 </svg>
 		<div>
 			<h1>Latency Radar <span class="thin">&middot; who stole the microseconds?</span></h1>
@@ -414,6 +455,10 @@ function niceMax(v) {
 	return 10 * p;
 }
 
+function stepPath(pts) {
+	return pts.map(([x, y], i) => (i ? `H${x}V${y}` : `M${x},${y}`)).join("");
+}
+
 /* ---------- data in ---------- */
 
 function resetData() {
@@ -516,7 +561,7 @@ function renderHeatmap() {
 			if (dark) step = RAMP.length - 1 - step; /* near zero recedes into the dark surface */
 			const x = plotL + (first + i) * colW;
 			const y = plotT + (BUCKETS.length - 1 - b) * rowH;
-			cells += `<rect x="${x + 0.5}" y="${y + 1}" width="${Math.max(colW - 1, 0.8)}" height="${rowH - 2}" rx="1.5" fill="${RAMP[step]}" data-i="${i}" data-b="${b}"/>`;
+			cells += `<rect x="${x + 0.5}" y="${y + 1}" width="${Math.max(colW - 1, 0.8)}" height="${rowH - 2}" fill="${RAMP[step]}" data-i="${i}" data-b="${b}"/>`;
 		});
 	});
 	let labels = "";
@@ -578,7 +623,7 @@ function renderStates() {
 		let d = "";
 		rows.forEach((r, i) => { d += (i ? "L" : "M") + f.xOf(i) + "," + f.yOf(top[i]); });
 		for (let i = rows.length - 1; i >= 0; i--) d += "L" + f.xOf(i) + "," + f.yOf(base[i]);
-		areas += `<path d="${d}Z" fill="${cssVar(st.color)}" stroke="${cssVar("--surface")}" stroke-width="1.5" stroke-linejoin="round"/>`;
+		areas += `<path d="${d}Z" fill="${cssVar(st.color)}" stroke="${cssVar("--surface")}" stroke-width="1.5" stroke-linejoin="miter"/>`;
 		top.forEach((v, i) => { base[i] = v; });
 	});
 	el.innerHTML = `<svg viewBox="0 0 ${f.W} ${H}" height="${H}" aria-label="Stacked area of time inside syscalls by state">
@@ -609,10 +654,9 @@ function renderRate() {
 	const vals = samples.map((s) => perSec(s, s.syscall_count));
 	const yMax = niceMax(Math.max(...vals));
 	const f = lineFrame(el, H, yMax, "/s");
-	let d = "";
-	vals.forEach((v, i) => { d += (i ? "L" : "M") + f.xOf(i) + "," + f.yOf(v); });
+	const d = stepPath(vals.map((v, i) => [f.xOf(i), f.yOf(v)]));
 	el.innerHTML = `<svg viewBox="0 0 ${f.W} ${H}" height="${H}" aria-label="Line chart of syscalls per second">
-		${f.grid}<path d="${d}" fill="none" stroke="${cssVar("--syscalls")}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+		${f.grid}<path d="${d}" fill="none" stroke="${cssVar("--syscalls")}" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square"/>
 		<circle id="rateDot" r="4.5" fill="${cssVar("--syscalls")}" stroke="${cssVar("--surface")}" stroke-width="2" visibility="hidden"/>${f.xLabels}</svg>`;
 	el.onmousemove = (e) => {
 		const i = hoverIndex(e, el, f);
@@ -637,10 +681,9 @@ function renderCpu() {
 	const vals = samples.map((s) => (hasCpu(s) ? s.cpu_percent : 0));
 	const yMax = niceMax(Math.max(100, ...vals));
 	const f = lineFrame(el, H, yMax, "%");
-	let d = "";
-	vals.forEach((v, i) => { d += (i ? "L" : "M") + f.xOf(i) + "," + f.yOf(v); });
+	const d = stepPath(vals.map((v, i) => [f.xOf(i), f.yOf(v)]));
 	el.innerHTML = `<svg viewBox="0 0 ${f.W} ${H}" height="${H}" aria-label="Line chart of CPU usage">
-		${f.grid}<path d="${d}" fill="none" stroke="${cssVar("--series-1")}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+		${f.grid}<path d="${d}" fill="none" stroke="${cssVar("--series-1")}" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square"/>
 		<circle id="cpuDot" r="4.5" fill="${cssVar("--series-1")}" stroke="${cssVar("--surface")}" stroke-width="2" visibility="hidden"/>${f.xLabels}</svg>`;
 	el.onmousemove = (e) => {
 		const i = hoverIndex(e, el, f);

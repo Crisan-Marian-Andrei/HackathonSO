@@ -332,7 +332,7 @@ for scenario_name, samples in scenarios.items():
     for field in problem_fields:
         total = 0
         for sample in samples:
-            total += sample[field]
+            total += sample.get(field, 0)
         totals.append(total)
     names.append(scenario_name)
     problem_totals.append(totals)
@@ -362,6 +362,51 @@ plt.tight_layout()
 plt.savefig(os.path.join(output_folder, "errors.png"), dpi=150)
 plt.close()
 made_charts.append("errors.png            (syscall errors, unmatched exits, start failures)")
+
+
+names = []
+scheduling_totals = []
+SCHED_FIELDS = ["context_switches", "involuntary_switches", "cpu_migrations"]
+SCHED_LABELS = ["context switches", "involuntary (preempted)", "CPU migrations"]
+for scenario_name, samples in scenarios.items():
+    totals = [0, 0, 0]
+    present = False
+    for sample in samples:
+        for i, field in enumerate(SCHED_FIELDS):
+            if field in sample:
+                present = True
+                totals[i] += sample[field]
+    if not present:
+        continue
+    names.append(scenario_name)
+    scheduling_totals.append(totals)
+
+if len(names) > 0:
+    plt.figure(figsize=(10, 5 + 0.3 * len(names)))
+    bar_height = 0.8 / len(SCHED_FIELDS)
+    for i, label in enumerate(SCHED_LABELS):
+        positions = []
+        values = []
+        for j in range(len(names)):
+            positions.append(j + i * bar_height)
+            values.append(scheduling_totals[j][i])
+        bars = plt.barh(positions, values, height=bar_height, label=label)
+        plt.bar_label(bars, padding=2, fontsize=7)
+
+    middle = []
+    for j in range(len(names)):
+        middle.append(j + bar_height * (len(SCHED_FIELDS) - 1) / 2)
+    plt.yticks(middle, names)
+    plt.title("Scheduling activity per scenario")
+    plt.xlabel("total count (summed over interval samples)")
+    plt.xscale("symlog")
+    plt.legend(fontsize=7)
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_folder, "scheduling.png"), dpi=150)
+    plt.close()
+    made_charts.append(
+        "scheduling.png        (context switches, involuntary, CPU migrations)"
+    )
 
 
 names = []
