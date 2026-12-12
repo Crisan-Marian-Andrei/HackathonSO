@@ -1,5 +1,6 @@
 #include "vmlinux.h"
 #include <bpf/bpf_helpers.h>
+#include <bpf/bpf_tracing.h>
 #include "observer.h"
 
 #define NSEC_PER_USEC 1000ULL
@@ -120,6 +121,120 @@ int on_thread_exit(void *ctx)
 
 	if (is_target(pid_tgid))
 		bpf_map_delete_elem(&syscall_start, &pid_tgid);
+
+	return 0;
+}
+
+/* BONUS */
+
+struct st_thread {
+	__u64 last_ts;
+	__u64 on_cpu_ns;
+	__u64 runnable_ns;
+	__u64 blocked_ns;
+	__u32 state;
+	__u32 pad;
+};
+
+#define ST_RUNNING 0
+#define ST_RUNNABLE 1
+#define ST_BLOCKED 2
+
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 16384);
+	__type(key, __u32);
+	__type(value, struct st_thread);
+} st_threads SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct st_totals);
+} st_stats SEC(".maps");
+
+static __always_inline void st_close(struct st_thread* t, __u64 now) {
+	__u64 delta = now - t->last_ts;
+	if (t->state == ST_RUNNING) t->on_cpu_ns += delta;
+	if (t->state == ST_RUNNABLE) t->runnable_ns += delta;
+	if (t->state == ST_BLOCKED) t->blocked_ns += delta;
+	t->last_ts = now;
+}
+
+SEC("tracepoint/raw_syscalls/sys_enter")
+int st_on_enter(void* ctx) {
+	__u64 pid_tgid = bpf_get_current_pid_tgid();
+	if (!is_target(pid_tgid)) return 0;
+
+	__u64 ts = bpf_ktime_get_ns();
+
+	__u32 tid = (__u32)pid_tgid;
+	struct st_thread t = {.last_ts = ts, .state = ST_RUNNING};
+
+	bpf_map_update_elem(&st_threads, &tid, &t, BPF_ANY);
+	return 0;
+}
+
+SEC("tracepoint/raw_syscalls/sys_exit")
+int st_on_exit(void* ctx) {
+	__u64 pid_tgid = bpf_get_current_pid_tgid();
+
+	if (!is_target(pid_tgid)) return 0;
+
+	__u32 tid = (__u32)pid_tgid;
+
+	struct st_thread *t = bpf_map_lookup_elem(&st_threads, &tid);
+	if (!t) return 0;
+
+	st_close(t, bpf_ktime_get_ns());
+
+	__u32 zero = 0;
+	struct st_totals *tot = bpf_map_lookup_elem(&st_stats, &zero);
+	if (!tot) {
+    	bpf_map_delete_elem(&st_threads, &tid);
+    	return 0;
+	}
+	
+	tot->on_cpu_ns += t->on_cpu_ns;
+	tot->runnable_ns += t->runnable_ns;
+	tot->blocked_ns += t->blocked_ns;
+	
+	bpf_map_delete_elem(&st_threads, &tid);
+	return 0;
+}
+
+SEC("tp_btf/sched_switch")
+int BPF_PROG(st_on_switch, bool preempt, struct task_struct *prev, struct task_struct *next)
+{
+	__u64 now = bpf_ktime_get_ns();
+
+	__u32 prev_tid = prev->pid;
+	struct st_thread *pt = bpf_map_lookup_elem(&st_threads, &prev_tid);
+	if (pt) {
+		st_close(pt, now);
+		pt->state = (prev->__state == 0) ? ST_RUNNABLE : ST_BLOCKED;
+	}
+
+	__u32 next_tid = next->pid;
+	struct st_thread *nt = bpf_map_lookup_elem(&st_threads, &next_tid);
+	if (nt) {
+		st_close(nt, now);
+		nt->state = ST_RUNNING;
+	}
+
+	return 0;
+}
+
+SEC("tp_btf/sched_wakeup")
+int BPF_PROG(st_on_wakeup, struct task_struct *p)
+{
+	__u32 tid = p->pid;
+	struct st_thread *t = bpf_map_lookup_elem(&st_threads, &tid);
+	if (t && t->state == ST_BLOCKED) {
+		st_close(t, bpf_ktime_get_ns());
+		t->state = ST_RUNNABLE;
+	}
 
 	return 0;
 }
