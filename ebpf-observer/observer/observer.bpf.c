@@ -9,6 +9,7 @@
 char LICENSE[] SEC("license") = "Dual BSD/GPL";
 
 const volatile __u32 target_tgid;
+const volatile __u64 alert_threshold_ns; // 0 means alerts are disabled
 
 /* Syscall entry time per thread */
 struct {
@@ -24,6 +25,12 @@ struct {
 	__type(key, __u32);
 	__type(value, struct syscall_stats);
 } stats SEC(".maps");
+
+/* Slow syscalls sent to user space, one struct syscall_alert each */
+struct {
+	__uint(type, BPF_MAP_TYPE_RINGBUF);
+	__uint(max_entries, 256 * 1024); /* size in bytes */
+} alerts SEC(".maps");
 
 static __always_inline bool is_target(__u64 pid_tgid)
 {
@@ -192,13 +199,44 @@ int st_on_enter(void *ctx)
 	return 0;
 }
 
+static void __always_inline send_alert(struct trace_event_raw_sys_exit *ctx,
+								  const struct st_thread *t, struct syscall_stats *s,
+								  __u32 tid, __u64 now)
+{
+	__u64 length = t->on_cpu_ns + t->blocked_ns + t->runnable_ns;
+
+	if (alert_threshold_ns == 0 || length < alert_threshold_ns)
+		return;
+	
+	struct syscall_alert *alert = (struct syscall_alert*)bpf_ringbuf_reserve(&alerts,
+						sizeof(struct syscall_alert), 0);
+	
+	if (alert == NULL) {
+		if (s)
+			s->alerts_dropped += 1;
+		return;
+	}
+
+	alert->timestamp_ns = now;
+	alert->duration_ns = length;
+	alert->on_cpu_ns = t->on_cpu_ns;
+	alert->runnable_ns = t->runnable_ns;
+	alert->blocked_ns = t->blocked_ns;
+	alert->return_value = ctx->ret;
+	alert->thread_id = tid;
+	alert->syscall_number = (__s32)ctx->id;
+
+	bpf_ringbuf_submit(alert, 0);
+}
+
 SEC("tracepoint/raw_syscalls/sys_exit")
-int st_on_exit(void *ctx)
+int st_on_exit(struct trace_event_raw_sys_exit *ctx)
 {
 	__u64 pid_tgid = bpf_get_current_pid_tgid();
 	struct syscall_stats *s;
 	struct st_thread *t;
 	__u32 tid;
+	__u64 now;
 
 	if (!is_target(pid_tgid))
 		return 0;
@@ -208,7 +246,8 @@ int st_on_exit(void *ctx)
 	if (!t)
 		return 0; /* entered before the observer attached */
 
-	st_close(t, bpf_ktime_get_ns());
+	now = bpf_ktime_get_ns();
+	st_close(t, now);
 
 	s = this_cpu_stats();
 	if (s) {
@@ -217,7 +256,10 @@ int st_on_exit(void *ctx)
 		s->blocked_ns += t->blocked_ns;
 	}
 
+	send_alert(ctx, t, s, tid, now);
+
 	bpf_map_delete_elem(&st_threads, &tid);
+
 	return 0;
 }
 
