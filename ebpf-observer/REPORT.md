@@ -90,51 +90,65 @@ python3 plot_results.py summaries plots/trace
 
 ## Recorded measurements
 
-These tables summarize the 18 files in `results/` at revision `748fa7d`. Each row sums all periodic samples from one file. State times are cumulative milliseconds rounded to two decimals. Sample counts include startup and idle intervals. The runner observes one role per execution, so the two tables represent separate captures. No stress files were available for a controlled comparison.
+These tables summarize the final set of 18 traces, recorded on 2026-12-12 with the final observer. **The submitted set is `artifacts/results-final/`.** No script writes there, while `run.sh` overwrites `results/`, which held the same files at submission time. Each row sums all periodic samples from one file. State times are cumulative milliseconds rounded to two decimals. Sample counts include startup and idle intervals. The runner observes one role per execution, so the two tables represent separate captures. The controlled comparison under CPU load is in [Noisy neighbours](#noisy-neighbours-and-how-to-get-rid-of-them).
+
+The charts generated from this set are in `artifacts/plots-final/`: [syscall states](artifacts/plots-final/syscall_states.png), [duration histogram](artifacts/plots-final/duration_hist.png), [top syscalls](artifacts/plots-final/top_syscalls.png), [CPU usage](artifacts/plots-final/cpu_usage.png), [scheduling](artifacts/plots-final/scheduling.png), [syscall rate](artifacts/plots-final/syscall_rate.png), [total syscalls](artifacts/plots-final/syscall_total.png), [time per state over time](artifacts/plots-final/syscall_time_over_time.png) and [errors](artifacts/plots-final/errors.png). The noisy-neighbour runs are charted in `artifacts/plots-final/isolation/`.
 
 ### Consumers
 
 | Workload | IPC | Samples | Calls | On CPU (ms) | Runnable (ms) | Blocked (ms) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| market-data | shm | 6 | 48 | 1.32 | 0.03 | 2.75 |
-| market-data | unix | 6 | 147 | 1.43 | 0.03 | 2.75 |
-| market-data | net | 6 | 147 | 2.27 | 0.10 | 3.00 |
-| cpu-intensive | shm | 137 | 48 | 0.99 | 0.00 | 2.59 |
-| cpu-intensive | unix | 38 | 56 | 1.65 | 0.08 | 14,696.73 |
-| cpu-intensive | net | 24 | 10,047 | 8.11 | 0.12 | 3.63 |
-| io-intensive | shm | 50 | 30,035 | 621.82 | 58.75 | 43,577.72 |
-| io-intensive | unix | 50 | 30,115 | 655.37 | 57.55 | 43,162.40 |
-| io-intensive | net | 50 | 30,117 | 621.20 | 56.18 | 42,965.47 |
+| market-data | shm | 6 | 48 | 0.35 | 0.00 | 0.00 |
+| market-data | unix | 6 | 147 | 0.39 | 0.00 | 0.20 |
+| market-data | net | 6 | 147 | 0.49 | 0.01 | 0.06 |
+| cpu-intensive | shm | 80 | 48 | 0.41 | 0.00 | 0.00 |
+| cpu-intensive | unix | 23 | 56 | 0.61 | 0.00 | 7,781.40 |
+| cpu-intensive | net | 15 | 10,047 | 4.83 | 0.01 | 0.96 |
+| io-intensive | shm | 21 | 30,024 | 256.10 | 34.36 | 14,776.18 |
+| io-intensive | unix | 24 | 30,115 | 305.50 | 38.90 | 17,716.51 |
+| io-intensive | net | 35 | 30,117 | 416.27 | 57.88 | 28,094.07 |
 
 ### Producers
 
 | Workload | IPC | Samples | Calls | On CPU (ms) | Runnable (ms) | Blocked (ms) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| market-data | shm | 6 | 53 | 1.41 | 0.18 | 0.00 |
-| market-data | unix | 6 | 157 | 1.63 | 0.14 | 503.86 |
-| market-data | net | 6 | 156 | 1.91 | 0.03 | 506.25 |
-| cpu-intensive | shm | 139 | 48 | 0.88 | 0.03 | 0.00 |
-| cpu-intensive | unix | 38 | 62 | 1.94 | 0.14 | 502.51 |
-| cpu-intensive | net | 24 | 10,051 | 12.55 | 0.00 | 502.83 |
-| io-intensive | shm | 50 | 19,955 | 135.11 | 32.15 | 43,649.99 |
-| io-intensive | unix | 50 | 10,145 | 22.09 | 0.47 | 43,711.40 |
-| io-intensive | net | 50 | 10,144 | 9.35 | 0.17 | 504.72 |
+| market-data | shm | 6 | 53 | 0.32 | 0.00 | 0.00 |
+| market-data | unix | 6 | 157 | 0.50 | 0.01 | 501.42 |
+| market-data | net | 6 | 156 | 0.44 | 0.01 | 501.85 |
+| cpu-intensive | shm | 79 | 48 | 0.33 | 0.00 | 0.00 |
+| cpu-intensive | unix | 22 | 62 | 0.63 | 0.00 | 502.05 |
+| cpu-intensive | net | 15 | 10,051 | 5.72 | 0.00 | 501.13 |
+| io-intensive | shm | 21 | 19,941 | 53.01 | 26.11 | 15,571.49 |
+| io-intensive | unix | 35 | 10,145 | 8.90 | 0.06 | 28,846.25 |
+| io-intensive | net | 34 | 10,144 | 4.19 | 0.00 | 501.06 |
 
 ## Discussion
 
-### Where did the I/O consumer spend 43 seconds?
+### Where did the I/O consumer's time go?
 
-Changing the transport made surprisingly little difference to the I/O consumer. Across the three runs, it spent between 43.0 and 43.6 seconds blocked in the kernel. It spent less than a second actually running inside system calls in each run.
+Changing the transport made little difference to the I/O consumer's work: about 30,000 calls in every run and less than half a second on a CPU inside them (256 to 416 ms). Its blocked time varied much more, from 14.8 s (shm) to 28.1 s (net). That spread does not show that the transport matters. In the noisy-neighbour sessions, the idle TCP consumer with an identical setup was blocked 14.5 s in one session and 28.3 s in another. Only the last session's trace is kept, in `results/isolation/`. Blocked time follows the disk's `fsync` latency at the moment of the run, not the IPC mechanism.
 
 The first place we would look is the log writer. With `SYNC_INTERVAL` set to 1, every log entry triggers an `fsync`. All three versions pay that cost. To find out how much of the wait belongs to `fsync`, we could enable alerts and inspect the syscall numbers on the slowest calls. The summary files group all blocked time together.
 
-The producer tells a different story. With TCP it spent about half a second blocked. With shared memory and UNIX sockets it spent over 43 seconds blocked. One possible explanation is that the TCP buffers held enough data for the producer to finish sending while the consumer was still writing its log. To check that explanation, we would need to see which calls stalled on the producer side.
+The producer tells a different story. With TCP it spent about half a second blocked (501 ms). With shared memory and UNIX sockets it spent 15.6 s and 28.8 s blocked, waiting for the slow consumer for most of the run. One possible explanation is that the TCP buffers held enough data for the producer to finish sending while the consumer was still writing its log. To check that explanation, we would need to see which calls stalled on the producer side.
 
 ### Why the CPU results are hard to compare
 
 The batching difference from the opening example is visible in `cpu-intensive/unix-sock/consumer.c`. The call to `recv_all_iov` comes before the Collatz loop. In `cpu-intensive/net-sock/consumer.c`, the call to `recv_all` is inside it. This also changes when the consumer can start computing.
 
-The shared-memory version changes the amount of work as well. It uses 50,000 values and a Collatz batch size of 5,000. Both socket versions use 10,000 values and a batch size of 3,000. Most of that computation happens in user space, outside the intervals we measure. This explains how the shared-memory capture can span 137 samples and still show less than a millisecond of on-CPU syscall time.
+The shared-memory version changes the amount of work as well. It uses 50,000 values and a Collatz batch size of 5,000. Both socket versions use 10,000 values and a batch size of 3,000. Most of that computation happens in user space, outside the intervals we measure. This explains how the shared-memory capture can span 80 samples and still show less than a millisecond of on-CPU syscall time (0.41 ms). The process-wide CPU time confirms it: the same consumer used 73.7 s of CPU (`cpu_time_ms`), almost all of it outside system calls.
+
+### How do the histograms differ between cpu-intensive and io-intensive?
+
+For the cpu-intensive consumers, almost every call finishes in under 10 µs. That holds for 10,035 of the TCP consumer's 10,047 calls and 45 of the shared-memory consumer's 48. The UNIX consumer is the exception, with 43 of 56 calls under 10 µs, 11 between 10 and 100 µs, and one call that stayed blocked for most of the run (7.8 s of blocked time in 56 calls). The cost of these consumers is computation, not the kernel.
+
+The io-intensive consumers have a second peak: about one third of their calls take 1–10 ms. That is 10,000 calls for shm and unix, and for net 9,999 plus 2 calls of at least 10 ms. These are the 10,001 `fsync` calls, one per record. The other calls stay fast: 52–62% under 10 µs and 5–15% between 10 and 100 µs. In the histogram, then, the I/O workload is mostly fast calls plus a third of calls that each cost milliseconds, and those dominate its time.
+
+### Why does shared memory behave differently?
+
+Where the consumer keeps up, shared memory saves system calls: 48 calls for the market-data and cpu-intensive consumers, against 56 to 10,047 with sockets. Records are read from mapped memory, so only setup and shutdown enter the kernel.
+
+The io-intensive workload shows the opposite. The shared-memory consumer still makes 30,024 calls. Instead of about 10,000 `recvfrom` calls it makes 9,908 `futex` calls. They are all short, since apart from the `fsync` calls almost nothing takes over 100 µs, so they wake a waiting producer rather than wait themselves. Its producer makes 19,941 calls, twice as many as the socket producers (10,145 and 10,144), including 19,800 `futex` calls. Half of its calls (9,898) take 1–10 ms: while the consumer waits for `fsync`, the bounded buffer fills up and the producer sleeps on the process-shared condition variable until there is room. Almost all the rest are short `futex` calls. A socket producer instead hands its data to the kernel's socket buffer with one `sendto` per record. With a slow consumer, shared memory moves the waiting into explicit synchronization, and synchronization costs system calls.
 
 ### What can we conclude from the market feed?
 
@@ -183,7 +197,7 @@ Isolation is not complete. Per-CPU kernel threads, interrupts and the ext4 journ
 
 ```text
 $ ./test.sh
-PASS results/cpu-intensive-net-consumer.json (24 samples)
+PASS results/cpu-intensive-net-consumer.json (15 samples)
 ...
 PASS results/market-data-unix-producer.json (6 samples)
 
@@ -212,7 +226,7 @@ FAIL d-invalid.json (1 samples)
 
 #### What it shows
 
-All 25 recorded traces (962 interval samples and 10,000 alerts) pass, and none produces a warning. The observer never lost an entry timestamp, since `start_failures` is 0 everywhere. Every completed call landed in exactly one histogram bucket. Each trace has exactly one unmatched exit (25 in total), always in the first active sample: the call that was already running when the observer attached.
+All 25 recorded traces (666 interval samples and 10,000 alerts) pass, and none produces a warning. The observer never lost an entry timestamp, since `start_failures` is 0 everywhere. Every completed call landed in exactly one histogram bucket. Each trace has exactly one unmatched exit (25 in total), always in the first active sample: the call that was already running when the observer attached.
 
 ### 2. Comparison with existing tools
 
@@ -229,7 +243,7 @@ E3 (`results/experiments/e3-*`, described in `results/experiments/README.md`) ra
 - run A: observer, `strace` and `bpftrace`;
 - run B: `perf trace` and `bpftrace`.
 
-The script saves the output in `results/tools/` and prints the totals. We then compared the counts per syscall.
+The script saves the output in `results/tools/` and prints the totals. The runs quoted here are kept in `artifacts/tool-compare/`, which no script writes to, so rerunning the comparison or `run.sh` cannot overwrite them. We then compared the counts per syscall.
 
 #### Example output
 
@@ -277,6 +291,10 @@ The second `wait4` of the wrapper returns `ECHILD` (1 error in both `strace` and
 ## Reproducing an experiment
 
 Use Linux with kernel BTF and eBPF tracing support, a C toolchain, Clang with BPF support, bpftool, libbpf development files and Bazel (version 9.3.3 in `.bazelversion`). Plotting requires Python 3 and Matplotlib. Run these commands from the repository root. Preserve previous results before repeating a scenario because the script overwrites its output.
+
+`./build_and_run.sh` does everything in one step. It checks the toolchain, builds, runs all 18 scenarios with `run.sh`, checks the traces with `test.sh` and draws `plots/`. `--quick` runs only the six market-data scenarios. `--compare` adds the tool comparison, written to `results/tools/`. `--build-only` builds and checks the existing results without sudo. It exits with a non-zero code if any step fails. No script writes to `artifacts/`: the submitted traces are in `artifacts/results-final/`, their charts in `artifacts/plots-final/` and the tool comparison in `artifacts/tool-compare/`. The committed `results/*.json` can be restored after a run with `git checkout -- results/`.
+
+Plots are optional. The charts for the submitted set are already committed in `artifacts/plots-final/`, and the numbers in this report come from the traces in `artifacts/`, so nothing has to be plotted to check them. To regenerate the charts in `plots/`, run `sudo apt install -y python3-matplotlib`, or let `build_and_run.sh` create a local `.venv` automatically (needs internet and `python3-venv`).
 
 ```bash
 bazel build //...
