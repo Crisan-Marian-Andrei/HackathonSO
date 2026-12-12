@@ -292,19 +292,25 @@ int BPF_PROG(st_on_switch, bool preempt, struct task_struct *prev,
 	now = bpf_ktime_get_ns();
 
 	if (prev_target) {
+		/*
+		 * A preempted thread is still runnable, even if it was about
+		 * to sleep and its state is no longer TASK_RUNNING. Like the
+		 * kernel's nivcsw, such a switch counts as involuntary.
+		 */
+		bool runnable = preempt || prev->__state == TASK_RUNNING;
+		struct syscall_stats *s = this_cpu_stats();
+
+		if (s) {
+			s->context_switches++;
+			if (runnable)
+				s->involuntary_switches++;
+		}
+
 		tid = prev->pid;
 		t = bpf_map_lookup_elem(&st_threads, &tid);
 		if (t) {
 			st_close(t, now);
-			/*
-			 * A preempted thread is still runnable, even if it was
-			 * about to sleep and its state is no longer
-			 * TASK_RUNNING.
-			 */
-			if (preempt || prev->__state == TASK_RUNNING)
-				t->state = ST_RUNNABLE;
-			else
-				t->state = ST_BLOCKED;
+			t->state = runnable ? ST_RUNNABLE : ST_BLOCKED;
 		}
 	}
 
@@ -336,6 +342,21 @@ int BPF_PROG(st_on_wakeup, struct task_struct *p)
 		t->state = ST_RUNNABLE;
 	}
 
+	return 0;
+}
+
+/* Bonus: a target thread is moved to another CPU. */
+SEC("tp_btf/sched_migrate_task")
+int BPF_PROG(on_migrate, struct task_struct *p, int dest_cpu)
+{
+	struct syscall_stats *s;
+
+	if ((__u32)p->tgid != target_tgid)
+		return 0;
+
+	s = this_cpu_stats();
+	if (s)
+		s->cpu_migrations++;
 	return 0;
 }
 

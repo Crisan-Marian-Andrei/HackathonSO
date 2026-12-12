@@ -68,6 +68,10 @@ static void stats_add(struct syscall_stats *dst,
 	dst->blocked_ns += src->blocked_ns;
 
 	dst->alerts_dropped += src->alerts_dropped;
+
+	dst->context_switches += src->context_switches;
+	dst->involuntary_switches += src->involuntary_switches;
+	dst->cpu_migrations += src->cpu_migrations;
 }
 
 static void stats_sub(struct syscall_stats *dst,
@@ -90,6 +94,10 @@ static void stats_sub(struct syscall_stats *dst,
 	dst->blocked_ns -= src->blocked_ns;
 
 	dst->alerts_dropped -= src->alerts_dropped;
+
+	dst->context_switches -= src->context_switches;
+	dst->involuntary_switches -= src->involuntary_switches;
+	dst->cpu_migrations -= src->cpu_migrations;
 }
 
 static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
@@ -145,6 +153,12 @@ static void print_sample(pid_t pid, const struct syscall_stats *s,
 	       (unsigned long long)s->start_failures);
 	printf(",\"alerts_dropped\":%llu",
 	       (unsigned long long)s->alerts_dropped);
+	printf(",\"context_switches\":%llu",
+	       (unsigned long long)s->context_switches);
+	printf(",\"involuntary_switches\":%llu",
+	       (unsigned long long)s->involuntary_switches);
+	printf(",\"cpu_migrations\":%llu",
+	       (unsigned long long)s->cpu_migrations);
 	printf(",\"syscall_duration_histogram\":[");
 	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
 		printf("%s%llu", b ? "," : "",

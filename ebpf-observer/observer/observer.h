@@ -32,6 +32,12 @@ struct syscall_stats {
 	__u64 on_cpu_ns;
 	__u64 runnable_ns;
 	__u64 blocked_ns;
+
+	/* Times a target thread left a CPU, of which involuntary: preempted. */
+	__u64 context_switches;
+	__u64 involuntary_switches;
+	/* Times a target thread was moved to another CPU. */
+	__u64 cpu_migrations;
 };
 
 /* Sent through the ring buffer for each syscall slower than the threshold. */
