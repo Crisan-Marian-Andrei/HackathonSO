@@ -142,15 +142,6 @@ int on_thread_exit(void *ctx)
 	return 0;
 }
 
-/*
- * Bonus: split the time spent inside each syscall into on-CPU, runnable
- * (ready, but waiting for a CPU) and blocked (sleeping on I/O, a lock, a
- * timer...). A per-thread record is opened on syscall entry, updated by the
- * scheduler tracepoints while the thread is inside the syscall, and added to
- * the per-CPU stats on syscall exit.
- */
-
-/* task_struct::__state value of a task that can run (from linux/sched.h). */
 #define TASK_RUNNING 0
 
 enum st_state {
@@ -160,17 +151,14 @@ enum st_state {
 };
 
 struct st_thread {
-	/* When the current state started, ns. */
 	__u64 last_ts;
 	__u64 on_cpu_ns;
 	__u64 runnable_ns;
 	__u64 blocked_ns;
-	/* enum st_state */
 	__u32 state;
 	__u32 pad;
 };
 
-/* Target threads currently inside a syscall, keyed by TID. */
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(max_entries, 16384);
@@ -178,7 +166,6 @@ struct {
 	__type(value, struct st_thread);
 } st_threads SEC(".maps");
 
-/* Add the time since the last state change to the current state. */
 static __always_inline void st_close(struct st_thread *t, __u64 now)
 {
 	__u64 delta = now - t->last_ts;
@@ -256,7 +243,7 @@ int st_on_exit(struct trace_event_raw_sys_exit *ctx)
 	tid = (__u32)pid_tgid;
 	t = bpf_map_lookup_elem(&st_threads, &tid);
 	if (!t)
-		return 0; /* entered before the observer attached */
+		return 0;
 
 	now = bpf_ktime_get_ns();
 	st_close(t, now);
@@ -285,18 +272,12 @@ int BPF_PROG(st_on_switch, bool preempt, struct task_struct *prev,
 	__u64 now;
 	__u32 tid;
 
-	/* Runs on every context switch: leave early for other processes. */
 	if (!prev_target && !next_target)
 		return 0;
 
 	now = bpf_ktime_get_ns();
 
 	if (prev_target) {
-		/*
-		 * A preempted thread is still runnable, even if it was about
-		 * to sleep and its state is no longer TASK_RUNNING. Like the
-		 * kernel's nivcsw, such a switch counts as involuntary.
-		 */
 		bool runnable = preempt || prev->__state == TASK_RUNNING;
 		struct syscall_stats *s = this_cpu_stats();
 
@@ -345,7 +326,6 @@ int BPF_PROG(st_on_wakeup, struct task_struct *p)
 	return 0;
 }
 
-/* Bonus: a target thread is moved to another CPU. */
 SEC("tp_btf/sched_migrate_task")
 int BPF_PROG(on_migrate, struct task_struct *p, int dest_cpu)
 {
@@ -360,7 +340,6 @@ int BPF_PROG(on_migrate, struct task_struct *p, int dest_cpu)
 	return 0;
 }
 
-/* A thread that dies inside a syscall (e.g. exit_group) never exits it. */
 SEC("tracepoint/sched/sched_process_exit")
 int st_on_thread_exit(void *ctx)
 {
