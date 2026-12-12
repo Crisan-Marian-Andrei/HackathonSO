@@ -55,7 +55,7 @@ int on_sys_enter(void *ctx)
 	 * entry timestamp (bpf_ktime_get_ns()) in syscall_start, keyed by
 	 * pid_tgid. Increment start_failures if the update fails.
 	 */
-	__u64 pid_tgid = bpf_get_ns_current_pid_tgid();
+	__u64 pid_tgid = bpf_get_current_pid_tgid();
 
 	if (!is_target(pid_tgid)) return 0;
 
@@ -80,7 +80,7 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 	 *  - increment errors if ctx->ret < 0
 	 */
 
-	__u64 pid_tgid = bpf_get_ns_current_pid_tgid();
+	__u64 pid_tgid = bpf_get_current_pid_tgid();
 
 	if (!is_target(pid_tgid)) return 0;
 
@@ -96,11 +96,11 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 	}
 
 	__u64 duration = bpf_ktime_get_ns() - *start;
-	bpf_map_delete_elem(syscall_start, &pid_tgid);
+	bpf_map_delete_elem(&syscall_start, &pid_tgid);
 
 	__u32 bucket = duration_bucket(duration);
 
-	if (bucket < SYSCALL_HIST_BUCKETS) s->duration_hist[buckets]++;
+	if (bucket < SYSCALL_HIST_BUCKETS) s->duration_hist[bucket]++;
 	if (ctx->ret < 0) s->errors++;
 	return 0;
 }
