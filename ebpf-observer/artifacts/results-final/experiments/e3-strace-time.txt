@@ -1,0 +1,1 @@
+  strace  consumer:  11.90 s
