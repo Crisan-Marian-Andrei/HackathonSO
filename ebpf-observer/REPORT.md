@@ -65,6 +65,9 @@ Each line is an independent JSON object, even though the files use the `.json` e
 | `unmatched_exits` | Exits without a stored entry, possible when attaching during an ongoing call |
 | `start_failures` | Failed attempts to store entry timestamps |
 | `alerts_dropped` | Failed reservations for alert records during this interval |
+| `context_switches` | Times a thread of the target left a CPU during this interval |
+| `involuntary_switches` | Of those, switches where the thread was still runnable (preempted), as the kernel's `nivcsw` |
+| `cpu_migrations` | Times a thread of the target was moved to another CPU |
 
 A histogram describes frequency. A few long calls can dominate total time even when most calls finish within microseconds. The state totals combine all syscall types, so attributing blocked time specifically to `fsync` would require additional evidence.
 
@@ -121,6 +124,16 @@ The charts generated from this set are in `artifacts/plots-final/`: [syscall sta
 | io-intensive | shm | 21 | 19,941 | 53.01 | 26.11 | 15,571.49 |
 | io-intensive | unix | 35 | 10,145 | 8.90 | 0.06 | 28,846.25 |
 | io-intensive | net | 34 | 10,144 | 4.19 | 0.00 | 501.06 |
+
+## The three questions, in short
+
+The numbers come from the consumer files in `results/`; the sections below explain them.
+
+**Which IPC mechanism makes the most system calls, and why?** The socket variants. Every message crosses the kernel: the consumer calls `recvfrom` once per record and the producer `sendto`. The market-data consumers made 147 calls over UNIX and TCP sockets against 48 over shared memory, and the CPU-intensive TCP consumer made 10,047 calls for 10,000 values (10,001 of them `recvfrom`). The UNIX CPU variant is the exception that proves the rule: it reads the values in batches with `readv`, so it needs only 56 calls. In io-intensive every IPC lands near 30,000 calls, because each record also costs a `write` and an `fsync` to the log, whatever the transport.
+
+**Why does `shm` behave differently?** Once the region is mapped, records move through ordinary memory reads and writes, with no system call per message. The 48 calls of the shared-memory consumers are all start-up work (`mmap`, `rt_sigaction`, `openat`...). The kernel only appears again when a process has to wait for the other, through `futex` on the process-shared mutex and condition variable.
+
+**How does the histogram change between cpu-intensive and io-intensive?** In cpu-intensive almost every call is in the first bucket: 10,035 of the TCP consumer's 10,047 calls finish below 10 µs, because the data is already in the socket buffer when `recvfrom` runs and the time goes to Collatz in user space. The io-intensive consumers add a second peak: 10,000 calls (9,999 for TCP) in the 1–10 ms bucket, one per record. Those are the `fsync` calls (E1 below), and they are why about 98% of the consumer's syscall time is spent blocked, waiting for the disk.
 
 ## Discussion
 
@@ -287,6 +300,56 @@ On an identical run, the observer's count matches the established tools exactly 
 - **`exit_group`.** It never returns, so it has an enter and no exit. That is why `bpftrace` sees as many enters as exits: the missing enter of the first `wait4` and the extra enter of `exit_group` cancel out.
 
 The second `wait4` of the wrapper returns `ECHILD` (1 error in both `strace` and `perf trace`). It is part of the workload, not an effect of attaching `strace`. E3's separate `strace` run counted 10,039 calls because `strace` launched the consumer directly, without the `bash` wrapper.
+
+### 3. Per-syscall breakdown and command-line options
+
+**What it does.** Each sample has a `syscalls` object with the number of completed calls per syscall number in the interval (only non-zero entries). The observer takes `-i <ms>` (sampling interval, default 1,000), `-o <file>` (write JSON to a file instead of stdout), `-t <µs>` (alert threshold, off by default) and `-h`. With only a PID it behaves as before, so `run.sh` is unchanged.
+
+**How it was measured.** On every sample the sum of `syscalls` must equal `syscall_count`; `test.sh` checks this for all traces. With `-i 100` a cpu-intensive run gave samples 100–101 ms apart. Invalid arguments (`-i abc`, `-i 0`, `-t -5`, a missing PID, an unwritable `-o` path) exit with status 1 and a usage message.
+
+**Example and what it shows.** `"syscall_count":989, ..., "syscalls":{"45":989}`: the CPU-intensive TCP consumer only calls `recvfrom`. On the last sample of a run the breakdown also explains the error that every trace has at exit: one `ioctl` (16) fails because stdout is `/dev/null`, not a terminal.
+
+### 4. Latency alerts through a ring buffer
+
+**What it does.** With `-t`, every syscall that lasts at least the threshold is sent to user space through a `BPF_MAP_TYPE_RINGBUF` (256 KiB) and printed as its own line, with its on-CPU / runnable / blocked split (see *Slow syscall alerts* above). Lost reservations are counted in `alerts_dropped`.
+
+**How it was measured.** E1 (`results/experiments/e1-io-net-alerts.json`) ran the io-intensive TCP consumer with `-t 1000`.
+
+**Example and what it shows.**
+
+```json
+{"event":"syscall_alert","syscall":74,"ret":0,"duration_ns":11099064,"syscall_time_ns":{"on_cpu":38604,"runnable":8369,"blocked":11052091}}
+```
+
+All 10,000 alerts are `fsync`: 10,000 of the 10,001 calls took over 1 ms (median 4.25 ms, p99 5.30 ms, maximum 11.10 ms), each about 99% blocked. Together they account for 42.88 s of the consumer's 42.89 s of blocked time, so the 1–10 ms peak in the io-intensive histogram is `fsync` and nothing else. No alert was dropped.
+
+### 5. Context switches and CPU migrations
+
+**What it does.** The `sched_switch` program counts every time a thread of the target leaves a CPU, and marks the switch involuntary when the thread was still runnable (preempted), the same rule the kernel uses for `nivcsw`. A `tp_btf/sched_migrate_task` program counts moves to another CPU.
+
+**How it was measured.** The CPU-intensive TCP consumer ran once on an idle machine and once with two `yes` processes per CPU. For comparison only, a test script copied the kernel's own counters from `/proc/<pid>/sched` every 50 ms until the process exited; the observer itself does not read `/proc`.
+
+| Run | Observer: voluntary / involuntary / migrations | Kernel: voluntary / involuntary / migrations |
+| --- | ---: | ---: |
+| idle | 471 / 36 / 31 | 471 / 37 / 32 |
+| all CPUs busy | 3 / 8,807 / 74 | 3 / 8,803 / 74 |
+
+The small differences come from the last `/proc` read happening up to 50 ms before exit. These runs used the observer just before the CPU-time change was merged into the same `sched_switch` program; the counting code is unchanged.
+
+**What it shows.** On an idle machine the consumer gives up the CPU voluntarily, waiting in `recvfrom`. Under load almost every switch is a preemption, which matches the rise of runnable time in the noisy-neighbour experiment. In the final results the io-intensive consumers switch about 20,100 times, two per record (waiting for data and for `fsync`).
+
+### 6. Latency Radar: a web dashboard
+
+**What it does.** `dashboard/` holds a single HTML page (no external libraries) and a Python server that uses only the standard library. It replays any file in `results/` or follows the observer's `-o` file live. It shows syscalls per second, the latest on-CPU / runnable / blocked split, a heatmap of duration buckets over time, the alerts with the verdict of each slow call, time inside syscalls by state, and the most frequent syscalls, with a table view. The server only reads files under `results/` and the one `--live` file.
+
+```bash
+sudo ./bazel-bin/observer/observer -i 200 -t 1000 -o /tmp/live.json <PID>
+python3 dashboard/server.py --live /tmp/live.json     # then open http://127.0.0.1:8000/
+```
+
+**How it was tested.** Replay of all 18 results and of E1; live mode on a recorded busy-CPU run written line by line, and on the main Chromium process (about 1,450 syscalls/s, nearly all of the time blocked in `ppoll` and `epoll_wait`, as expected for a mostly idle browser). A request for `../../../etc/passwd` returns 404.
+
+**What it shows.** The io-intensive replay makes the `fsync` row of the heatmap stand out next to a 96–98% blocked split; in the busy-CPU run, alerts arrive marked "mostly runnable".
 
 ## Reproducing an experiment
 
