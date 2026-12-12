@@ -61,6 +61,10 @@ static void stats_add(struct syscall_stats *dst,
 	dst->errors += src->errors;
 	dst->unmatched_exits += src->unmatched_exits;
 	dst->start_failures += src->start_failures;
+
+	dst->on_cpu_ns += src->on_cpu_ns;
+	dst->runnable_ns += src->runnable_ns;
+	dst->blocked_ns += src->blocked_ns;
 }
 
 static void stats_sub(struct syscall_stats *dst,
@@ -77,6 +81,10 @@ static void stats_sub(struct syscall_stats *dst,
 	dst->errors -= src->errors;
 	dst->start_failures -= src->start_failures;
 	dst->unmatched_exits -= src->unmatched_exits;
+
+	dst->on_cpu_ns -= src->on_cpu_ns;
+	dst->runnable_ns -= src->runnable_ns;
+	dst->blocked_ns -= src->blocked_ns;
 }
 
 static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
@@ -135,6 +143,10 @@ static void print_sample(pid_t pid, const struct syscall_stats *s, int interval_
 		printf("%s%llu", b ? "," : "",
 			   (unsigned long long)s->duration_hist[b]);
 	printf("]");
+	printf(",\"syscall_time_ns\":{\"on_cpu\":%llu,\"runnable\":%llu,\"blocked\":%llu}",
+	       (unsigned long long)s->on_cpu_ns,
+	       (unsigned long long)s->runnable_ns,
+	       (unsigned long long)s->blocked_ns);
 	printf(",\"syscalls\":{");
 	int is_first = 1;
 	for (int id = 0; id < SYSCALL_LIMIT_NR; id++) {

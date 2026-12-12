@@ -6,7 +6,7 @@
 #define SYSCALL_HIST_BUCKETS 5
 
 /* Syscall numbers from 0 to 511 */
-#define SYSCALL_LIMIT_NR 512 
+#define SYSCALL_LIMIT_NR 512
 
 struct syscall_stats {
 	/* Completed syscalls, bucketed by duration. */
@@ -20,9 +20,12 @@ struct syscall_stats {
 
 	/* Completed syscalls, indexed by syscall number. */
 	__u64 syscall_counts[SYSCALL_LIMIT_NR];
-};
 
-struct st_totals {
+	/*
+	 * Time spent inside completed syscalls, split by what the thread was
+	 * doing: running on a CPU, ready but waiting for a CPU, or blocked
+	 * (sleeping on I/O, a lock, a timer...).
+	 */
 	__u64 on_cpu_ns;
 	__u64 runnable_ns;
 	__u64 blocked_ns;
