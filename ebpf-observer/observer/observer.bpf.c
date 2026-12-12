@@ -40,7 +40,11 @@ static __always_inline __u32 duration_bucket(__u64 ns)
 {
 	/* TODO 1: Map ns to a bucket: <10us, <100us, <1ms, <10ms, >=10ms. */
 	(void)ns;
-	return 0;
+	if (ns < 10 * NSEC_PER_USEC) return 0;
+	if (ns < 100 * NSEC_PER_USEC) return 1;
+	if (ns < 1 * NSEC_PER_MSEC) return 2;
+	if (ns < 10 * NSEC_PER_MSEC) return 3;
+	return 4;
 }
 
 SEC("tracepoint/raw_syscalls/sys_enter")
@@ -51,6 +55,17 @@ int on_sys_enter(void *ctx)
 	 * entry timestamp (bpf_ktime_get_ns()) in syscall_start, keyed by
 	 * pid_tgid. Increment start_failures if the update fails.
 	 */
+	__u64 pid_tgid = bpf_get_ns_current_pid_tgid();
+
+	if (!is_target(pid_tgid)) return 0;
+
+	__u64 ts = bpf_ktime_get_ns();
+
+	if (bpf_map_update_elem(&syscall_start, &pid_tgid, &ts, BPF_ANY)) {
+		struct syscall_stats *s = this_cpu_stats();
+
+		if (s) s->start_failures++;
+	}
 	return 0;
 }
 
@@ -64,6 +79,29 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 	 *  - increment the matching duration_hist bucket
 	 *  - increment errors if ctx->ret < 0
 	 */
+
+	__u64 pid_tgid = bpf_get_ns_current_pid_tgid();
+
+	if (!is_target(pid_tgid)) return 0;
+
+	struct syscall_stats *s = this_cpu_stats();
+
+	if (!s) return 0;
+
+	__u64 *start = bpf_map_lookup_elem(&syscall_start, &pid_tgid);
+
+	if (!start) {
+		s->unmatched_exits++;
+		return 0;
+	}
+
+	__u64 duration = bpf_ktime_get_ns() - *start;
+	bpf_map_delete_elem(syscall_start, &pid_tgid);
+
+	__u32 bucket = duration_bucket(duration);
+
+	if (bucket < SYSCALL_HIST_BUCKETS) s->duration_hist[buckets]++;
+	if (ctx->ret < 0) s->errors++;
 	return 0;
 }
 
