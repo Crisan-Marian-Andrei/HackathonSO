@@ -65,6 +65,8 @@ static void stats_add(struct syscall_stats *dst,
 	dst->on_cpu_ns += src->on_cpu_ns;
 	dst->runnable_ns += src->runnable_ns;
 	dst->blocked_ns += src->blocked_ns;
+
+	dst->alerts_dropped += src->alerts_dropped;
 }
 
 static void stats_sub(struct syscall_stats *dst,
@@ -85,6 +87,8 @@ static void stats_sub(struct syscall_stats *dst,
 	dst->on_cpu_ns -= src->on_cpu_ns;
 	dst->runnable_ns -= src->runnable_ns;
 	dst->blocked_ns -= src->blocked_ns;
+
+	dst->alerts_dropped -= src->alerts_dropped;
 }
 
 static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
@@ -138,6 +142,7 @@ static void print_sample(pid_t pid, const struct syscall_stats *s, int interval_
 		   (unsigned long long)s->unmatched_exits);
 	printf(",\"start_failures\":%llu",
 		   (unsigned long long)s->start_failures);
+	printf(",\"alerts_dropped\":%llu", (unsigned long long)s->alerts_dropped);
 	printf(",\"syscall_duration_histogram\":[");
 	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
 		printf("%s%llu", b ? "," : "",
