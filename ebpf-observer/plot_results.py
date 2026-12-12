@@ -279,6 +279,51 @@ if len(names) > 0:
     made_charts.append("syscall_time_over_time.png (state breakdown over time)")
 
 
+names = []
+for scenario_name, samples in scenarios.items():
+    for sample in samples:
+        if "cpu_percent" in sample:
+            names.append(scenario_name)
+            break
+
+if len(names) > 0:
+    plt.figure(figsize=(10, 5))
+
+    for k, scenario_name in enumerate(names):
+        samples = scenarios[scenario_name]
+        start_time = samples[0]["timestamp_ms"]
+
+        times = []
+        percents = []
+        for sample in samples:
+            if "cpu_percent" not in sample:
+                continue
+            times.append((sample["timestamp_ms"] - start_time) / 1000.0)
+            percents.append(sample["cpu_percent"])
+
+        cpu_ms = samples[-1].get("cpu_time_ms", 0)
+        plt.plot(
+            times,
+            percents,
+            linestyle=LINE_STYLES[k % len(LINE_STYLES)],
+            marker=MARKERS[k % len(MARKERS)],
+            markersize=4,
+            alpha=0.75,
+            label=f"{scenario_name} ({cpu_ms:.1f} ms CPU)",
+        )
+
+    plt.title("CPU usage over time (whole process, user + kernel)")
+    plt.xlabel("time (s)")
+    plt.ylabel("CPU %  (100 = one full CPU)")
+    plt.ylim(bottom=0)
+    plt.legend(fontsize=7)
+    plt.grid(alpha=0.3)
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_folder, "cpu_usage.png"), dpi=150)
+    plt.close()
+    made_charts.append("cpu_usage.png         (CPU % over time, total CPU time in the legend)")
+
+
 problem_fields = ["syscall_errors", "unmatched_exits", "start_failures"]
 names = []
 problem_totals = []

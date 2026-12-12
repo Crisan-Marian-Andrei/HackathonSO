@@ -33,6 +33,8 @@ struct syscall_stats {
 	__u64 runnable_ns;
 	__u64 blocked_ns;
 
+	__u64 cpu_time_ns;
+
 	/* Times a target thread left a CPU, of which involuntary: preempted. */
 	__u64 context_switches;
 	__u64 involuntary_switches;

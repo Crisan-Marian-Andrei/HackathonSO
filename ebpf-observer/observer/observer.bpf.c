@@ -179,6 +179,13 @@ static __always_inline void st_close(struct st_thread *t, __u64 now)
 	t->last_ts = now;
 }
 
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, 16384);
+	__type(key, __u32);
+	__type(value, __u64);
+} oncpu_start SEC(".maps");
+
 SEC("tracepoint/raw_syscalls/sys_enter")
 int st_on_enter(void *ctx)
 {
@@ -268,7 +275,9 @@ int BPF_PROG(st_on_switch, bool preempt, struct task_struct *prev,
 {
 	bool prev_target = (__u32)prev->tgid == target_tgid;
 	bool next_target = (__u32)next->tgid == target_tgid;
+	struct syscall_stats *s;
 	struct st_thread *t;
+	__u64 *start;
 	__u64 now;
 	__u32 tid;
 
@@ -279,8 +288,8 @@ int BPF_PROG(st_on_switch, bool preempt, struct task_struct *prev,
 
 	if (prev_target) {
 		bool runnable = preempt || prev->__state == TASK_RUNNING;
-		struct syscall_stats *s = this_cpu_stats();
 
+		s = this_cpu_stats();
 		if (s) {
 			s->context_switches++;
 			if (runnable)
@@ -288,6 +297,13 @@ int BPF_PROG(st_on_switch, bool preempt, struct task_struct *prev,
 		}
 
 		tid = prev->pid;
+		start = bpf_map_lookup_elem(&oncpu_start, &tid);
+		if (start) {
+			if (s)
+				s->cpu_time_ns += now - *start;
+			bpf_map_delete_elem(&oncpu_start, &tid);
+		}
+
 		t = bpf_map_lookup_elem(&st_threads, &tid);
 		if (t) {
 			st_close(t, now);
@@ -297,6 +313,8 @@ int BPF_PROG(st_on_switch, bool preempt, struct task_struct *prev,
 
 	if (next_target) {
 		tid = next->pid;
+		bpf_map_update_elem(&oncpu_start, &tid, &now, BPF_ANY);
+
 		t = bpf_map_lookup_elem(&st_threads, &tid);
 		if (t) {
 			st_close(t, now);

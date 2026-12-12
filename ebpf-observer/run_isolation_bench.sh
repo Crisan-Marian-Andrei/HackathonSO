@@ -136,24 +136,27 @@ python3 - "$outdir" "$workload-$ipc" <<'EOF'
 import json, sys
 outdir, base = sys.argv[1:]
 import os
-print(f"{'run':<16} {'calls':>7} {'on_cpu ms':>10} {'runnable ms':>12} {'blocked ms':>11}"
+print(f"{'run':<16} {'calls':>7} {'cpu ms':>9} {'on_cpu ms':>10} {'runnable ms':>12} {'blocked ms':>11}"
       f" {'runnable %':>11} {'runnable % of non-blocked':>26}")
 for name in ("idle", "stress", "pinned", "isolated"):
     if not os.path.exists(f"{outdir}/{base}-{name}.json"):
         continue
     t = {"on_cpu": 0, "runnable": 0, "blocked": 0}
     calls = 0
+    cpu_ms = None
     with open(f"{outdir}/{base}-{name}.json") as f:
         for line in f:
             d = json.loads(line)
             if "syscall_count" not in d:
                 continue
             calls += d["syscall_count"]
+            cpu_ms = d.get("cpu_time_ms", cpu_ms)
             for k in t:
                 t[k] += d["syscall_time_ns"][k]
     total = sum(t.values()) or 1
     active = (t["on_cpu"] + t["runnable"]) or 1
-    print(f"{name:<16} {calls:>7} {t['on_cpu']/1e6:>10.2f} {t['runnable']/1e6:>12.2f}"
+    cpu = f"{cpu_ms:.2f}" if cpu_ms is not None else "-"
+    print(f"{name:<16} {calls:>7} {cpu:>9} {t['on_cpu']/1e6:>10.2f} {t['runnable']/1e6:>12.2f}"
           f" {t['blocked']/1e6:>11.2f} {100*t['runnable']/total:>10.1f}%"
           f" {100*t['runnable']/active:>25.1f}%")
 EOF

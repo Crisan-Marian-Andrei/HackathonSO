@@ -33,11 +33,12 @@ also be opened directly: `http://127.0.0.1:8000/?file=io-intensive-shm-consumer.
 
 | Panel | Shows |
 |---|---|
-| Syscalls per second, errors, alerts | latest interval; alert total and alerts dropped by the ring buffer |
+| Syscalls per second, CPU usage, errors, alerts | latest interval; CPU usage with the cumulative CPU time; alert total and alerts dropped by the ring buffer |
 | Where syscall time went | latest interval split into on CPU / runnable / blocked |
 | Syscall duration over time | heatmap: duration bucket x interval, darker-to-lighter = more calls (log scale) |
 | Slow syscall alerts | one row per `-t` alert: syscall name, duration and its on CPU / runnable / blocked split |
 | Time spent inside syscalls | stacked ms per second of wall time, by thread state |
+| CPU usage | `cpu_percent` over time: CPU time of the whole process per second of wall time, 100% = one full CPU. Files recorded before this field existed show a note instead |
 | Syscalls per second, top syscalls | rate over time and the most frequent syscalls in the window |
 | Table view | the last 20 intervals as numbers |
 

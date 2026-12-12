@@ -66,6 +66,7 @@ static void stats_add(struct syscall_stats *dst,
 	dst->on_cpu_ns += src->on_cpu_ns;
 	dst->runnable_ns += src->runnable_ns;
 	dst->blocked_ns += src->blocked_ns;
+	dst->cpu_time_ns += src->cpu_time_ns;
 
 	dst->alerts_dropped += src->alerts_dropped;
 
@@ -92,6 +93,7 @@ static void stats_sub(struct syscall_stats *dst,
 	dst->on_cpu_ns -= src->on_cpu_ns;
 	dst->runnable_ns -= src->runnable_ns;
 	dst->blocked_ns -= src->blocked_ns;
+	dst->cpu_time_ns -= src->cpu_time_ns;
 
 	dst->alerts_dropped -= src->alerts_dropped;
 
@@ -125,8 +127,34 @@ static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
 	return 0;
 }
 
+static __u64 monotonic_ns(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (__u64)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
+}
+
+static __u64 running_cpu_ns(const struct bpf_map *map, __u64 now)
+{
+	__u32 key, next;
+	__u32 *prev_key = NULL;
+	__u64 start;
+	__u64 total = 0;
+
+	while (!bpf_map__get_next_key(map, prev_key, &next, sizeof(next))) {
+		if (!bpf_map__lookup_elem(map, &next, sizeof(next), &start,
+					  sizeof(start), 0) &&
+		    start < now)
+			total += now - start;
+		key = next;
+		prev_key = &key;
+	}
+	return total;
+}
+
 static void print_sample(pid_t pid, const struct syscall_stats *s,
-			 int interval_ms)
+			 int interval_ms, __u64 cpu_time_ns, double cpu_percent)
 {
 	unsigned long long calls = 0;
 	int b;
@@ -145,6 +173,8 @@ static void print_sample(pid_t pid, const struct syscall_stats *s,
 	printf(",\"timestamp_ms\":%lld", timestamp_ms);
 	printf(",\"interval_ms\":%d", interval_ms);
 	printf(",\"pid\":%d", pid);
+	printf(",\"cpu_time_ms\":%.3f", cpu_time_ns / 1e6);
+	printf(",\"cpu_percent\":%.2f", cpu_percent);
 	printf(",\"syscall_count\":%llu", calls);
 	printf(",\"syscall_errors\":%llu", (unsigned long long)s->errors);
 	printf(",\"unmatched_exits\":%llu",
@@ -322,6 +352,8 @@ int main(int argc, char **argv)
 
 	struct timespec interval = {interval_ms / 1000,
 				    interval_ms % 1000 * 1000000};
+	__u64 prev_cpu_ns = 0;
+	__u64 prev_wall_ns = monotonic_ns();
 
 	while (!stopping) {
 		nanosleep(&interval, NULL);
@@ -344,7 +376,20 @@ int main(int argc, char **argv)
 		delta = cur;
 		stats_sub(&delta, &prev);
 		prev = cur;
-		print_sample(pid, &delta, interval_ms);
+
+		__u64 now_ns = monotonic_ns();
+		__u64 cpu_ns = cur.cpu_time_ns +
+			       running_cpu_ns(skel->maps.oncpu_start, now_ns);
+		if (cpu_ns < prev_cpu_ns)
+			cpu_ns = prev_cpu_ns;
+		double cpu_percent = 0;
+		if (now_ns > prev_wall_ns)
+			cpu_percent = 100.0 * (cpu_ns - prev_cpu_ns) /
+				      (now_ns - prev_wall_ns);
+		prev_cpu_ns = cpu_ns;
+		prev_wall_ns = now_ns;
+
+		print_sample(pid, &delta, interval_ms, cpu_ns, cpu_percent);
 	}
 	ret = 0;
 

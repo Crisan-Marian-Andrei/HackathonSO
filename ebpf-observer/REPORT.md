@@ -55,6 +55,8 @@ Each line is an independent JSON object, even though the files use the `.json` e
 | --- | --- |
 | `timestamp`, `timestamp_ms` | Wall-clock sample time in Unix seconds and milliseconds |
 | `pid`, `interval_ms` | Target and requested sampling interval, default 1,000 ms |
+| `cpu_time_ms` | CPU time of the whole process since the observer attached, user and kernel mode, cumulative |
+| `cpu_percent` | Change in `cpu_time_ms` divided by the wall-clock time since the previous sample, times 100. 100 means one full CPU, so a multithreaded process can go above 100 |
 | `syscall_count` | Sum of the five duration buckets for matched calls |
 | `syscall_duration_histogram` | Counts below 10 µs, 10–100 µs, 100 µs–1 ms, 1–10 ms and at least 10 ms. Each upper bound is exclusive |
 | `syscalls` | Counts keyed by syscall number from 0 through 511. Number assignments depend on architecture |
@@ -193,4 +195,4 @@ Run `./run_stress_bench.sh 4 120` to start four competing `yes` processes per sc
 
 Run `./run_isolation_bench.sh [workload] [ipc] [hogs]` for the noisy-neighbour experiment. Defaults are `io-intensive net` and one `yes` process per CPU. It does the idle, stress, pinned and isolated runs, saves them to `results/isolation/`, prints the summary table and generates `plots/isolation/`. The isolated run needs cgroup v2 with the `cpuset` controller enabled at the root. The script creates `/sys/fs/cgroup/ebpf-isolated` for that run and removes it on exit, including after Ctrl-C. `run.sh` accepts the same settings through environment variables: `CONSUMER_CPUS` and `OTHER_CPUS` for `taskset` lists, `CONSUMER_CGROUP` for a cgroup the consumer is moved into, and `OUT` for the output file.
 
-`plot_results.py` reads the selected folder and generates PNGs. Use `syscall_rate.png` and `syscall_total.png` to compare activity, then `top_syscalls.png` to identify frequent operations. Check `duration_hist.png` for long calls and `syscall_states.png` and `syscall_time_over_time.png` for where time accumulated. Review `errors.png` for negative returns and tracking problems. Some plots depend on available fields.
+`plot_results.py` reads the selected folder and generates PNGs. Use `syscall_rate.png` and `syscall_total.png` to compare activity, then `top_syscalls.png` to identify frequent operations. Use `cpu_usage.png` for the CPU usage of the whole process over time, with the total CPU time in the legend. Check `duration_hist.png` for long calls and `syscall_states.png` and `syscall_time_over_time.png` for where time accumulated. Review `errors.png` for negative returns and tracking problems. Some plots depend on available fields.
