@@ -125,6 +125,10 @@ Isolation is not complete: per-CPU kernel threads, interrupts and the ext4 journ
 
 Use Linux with kernel BTF and eBPF tracing, a C toolchain, clang with BPF support, bpftool, libbpf development files and Bazel (version in `.bazelversion`). Plotting needs Python 3 and Matplotlib. Run from the repository root; the script overwrites its output, so preserve previous results first.
 
+`./build_and_run.sh` does everything in one step. It checks the toolchain, builds, runs all 18 scenarios with `run.sh`, checks the traces with `test.sh` and draws `plots/`. `--quick` runs only the six market-data scenarios. `--compare` adds the tool comparison, written to `results/tools/`. `--build-only` builds and checks the existing results without sudo. It exits with a non-zero code if any step fails. No script writes to `artifacts/`: the submitted traces are in `artifacts/results-final/`, their charts in `artifacts/plots-final/` and the tool comparison in `artifacts/tool-compare/`. The committed `results/*.json` can be restored after a run with `git checkout -- results/`.
+
+Plots are optional. The charts for the submitted set are already committed in `artifacts/plots-final/`, and the numbers in this report come from the traces in `artifacts/`, so nothing has to be plotted to check them. To regenerate the charts in `plots/`, run `sudo apt install -y python3-matplotlib`, or let `build_and_run.sh` create a local `.venv` automatically (needs internet and `python3-venv`).
+
 ```bash
 bazel build //...
 sudo -v

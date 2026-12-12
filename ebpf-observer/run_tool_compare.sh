@@ -11,9 +11,11 @@
 # Usage: ./run_tool_compare.sh [workload ipc] ...
 #   default: market-data unix  cpu-intensive net
 #
-# Output: results/tools/<workload>-<ipc>-{observer.json,strace.txt,
-#         bpftrace.txt} (run A), -{perf.txt,perf-bpftrace.txt} (run B)
-#         and a comparison table on stdout.
+# Output: $OUTDIR (default results/tools)/<workload>-<ipc>-{observer.json,
+#         strace.txt,bpftrace.txt} (run A), -{perf.txt,perf-bpftrace.txt}
+#         (run B) and a comparison table on stdout.
+#         The runs quoted in REPORT.md are kept in artifacts/tool-compare/,
+#         which no script writes to.
 # Needs strace, perf (Debian: linux-perf) and bpftrace.
 
 set -uo pipefail
@@ -45,7 +47,7 @@ bazel build //... >/dev/null 2>&1 || {
 	exit 1
 }
 
-outdir=$root/results/tools
+outdir=${OUTDIR:-$root/results/tools}
 mkdir -p "$outdir"
 bin=$root/bazel-bin
 
