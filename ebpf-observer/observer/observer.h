@@ -32,6 +32,8 @@ struct syscall_stats {
 	__u64 on_cpu_ns;
 	__u64 runnable_ns;
 	__u64 blocked_ns;
+
+	__u64 cpu_time_ns;
 };
 
 /* Sent through the ring buffer for each syscall slower than the threshold. */
