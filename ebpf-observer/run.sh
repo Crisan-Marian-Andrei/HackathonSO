@@ -57,12 +57,12 @@ trap cleanup EXIT
 # Workloads open their input files relative to the variant directory.
 cd "$root/$workload/$dir"
 
-"$bin/$workload/$prefix-$ipc-producer" >/dev/null &
+bash -c 'sleep 5; exec "$@"' _ "$bin/$workload/$prefix-$ipc-producer" >/dev/null &
 producer=$!
 pids+=("$producer")
 sleep 0.5
 
-"$bin/$workload/$prefix-$ipc-consumer" >/dev/null &
+bash -c 'sleep 5; exec "$@"' _ "$bin/$workload/$prefix-$ipc-consumer" >/dev/null &
 consumer=$!
 pids+=("$consumer")
 
