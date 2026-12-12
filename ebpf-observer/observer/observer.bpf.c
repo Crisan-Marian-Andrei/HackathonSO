@@ -101,6 +101,12 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 	__u32 bucket = duration_bucket(duration);
 
 	if (bucket < SYSCALL_HIST_BUCKETS) s->duration_hist[bucket]++;
+
+	__u32 syscall_id = ctx->id;
+	
+	if (syscall_id < SYSCALL_LIMIT_NR)
+		s->syscall_counts[syscall_id]++;
+
 	if (ctx->ret < 0) s->errors++;
 	return 0;
 }
