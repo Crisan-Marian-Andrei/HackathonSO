@@ -34,7 +34,8 @@ static int parse_pid(const char *str, pid_t *pid)
 	return 0;
 }
 
-static int parse_interval(const char *str, int *interval) {
+static int parse_interval(const char *str, int *interval)
+{
 	char *end;
 	long val;
 
@@ -48,7 +49,7 @@ static int parse_interval(const char *str, int *interval) {
 }
 
 static void stats_add(struct syscall_stats *dst,
-			  const struct syscall_stats *src)
+		      const struct syscall_stats *src)
 {
 	int b;
 
@@ -70,7 +71,7 @@ static void stats_add(struct syscall_stats *dst,
 }
 
 static void stats_sub(struct syscall_stats *dst,
-			  const struct syscall_stats *src)
+		      const struct syscall_stats *src)
 {
 	/* TODO 5: dst -= src, field by field (see stats_add()). */
 
@@ -92,7 +93,7 @@ static void stats_sub(struct syscall_stats *dst,
 }
 
 static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
-			   int ncpus, struct syscall_stats *total)
+		       int ncpus, struct syscall_stats *total)
 {
 	__u32 zero = 0;
 	int cpu;
@@ -104,7 +105,7 @@ static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
 	 */
 
 	err = bpf_map__lookup_elem(map, &zero, sizeof(zero), (void *)percpu,
-							   ncpus * sizeof(*percpu), 0);
+				   ncpus * sizeof(*percpu), 0);
 
 	if (err)
 		return err;
@@ -116,7 +117,8 @@ static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
 	return 0;
 }
 
-static void print_sample(pid_t pid, const struct syscall_stats *s, int interval_ms)
+static void print_sample(pid_t pid, const struct syscall_stats *s,
+			 int interval_ms)
 {
 	unsigned long long calls = 0;
 	int b;
@@ -127,11 +129,10 @@ static void print_sample(pid_t pid, const struct syscall_stats *s, int interval_
 	struct timespec timestamp;
 	clock_gettime(CLOCK_REALTIME, &timestamp);
 
-
 	printf("{\"timestamp\":%lld", (long long)timestamp.tv_sec);
 
 	long long timestamp_ms = (long long)timestamp.tv_sec * 1000 +
-							timestamp.tv_nsec / 1000000;
+				 timestamp.tv_nsec / 1000000;
 
 	printf(",\"timestamp_ms\":%lld", timestamp_ms);
 	printf(",\"interval_ms\":%d", interval_ms);
@@ -139,16 +140,18 @@ static void print_sample(pid_t pid, const struct syscall_stats *s, int interval_
 	printf(",\"syscall_count\":%llu", calls);
 	printf(",\"syscall_errors\":%llu", (unsigned long long)s->errors);
 	printf(",\"unmatched_exits\":%llu",
-		   (unsigned long long)s->unmatched_exits);
+	       (unsigned long long)s->unmatched_exits);
 	printf(",\"start_failures\":%llu",
-		   (unsigned long long)s->start_failures);
-	printf(",\"alerts_dropped\":%llu", (unsigned long long)s->alerts_dropped);
+	       (unsigned long long)s->start_failures);
+	printf(",\"alerts_dropped\":%llu",
+	       (unsigned long long)s->alerts_dropped);
 	printf(",\"syscall_duration_histogram\":[");
 	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
 		printf("%s%llu", b ? "," : "",
-			   (unsigned long long)s->duration_hist[b]);
+		       (unsigned long long)s->duration_hist[b]);
 	printf("]");
-	printf(",\"syscall_time_ns\":{\"on_cpu\":%llu,\"runnable\":%llu,\"blocked\":%llu}",
+	printf(",\"syscall_time_ns\":{\"on_cpu\":%llu,\"runnable\":%llu,"
+	       "\"blocked\":%llu}",
 	       (unsigned long long)s->on_cpu_ns,
 	       (unsigned long long)s->runnable_ns,
 	       (unsigned long long)s->blocked_ns);
@@ -161,19 +164,20 @@ static void print_sample(pid_t pid, const struct syscall_stats *s, int interval_
 			printf(",");
 		is_first = 0;
 		printf("\"%llu\":%llu", (unsigned long long)id,
-			   (unsigned long long)s->syscall_counts[id]);
+		       (unsigned long long)s->syscall_counts[id]);
 	}
 	printf("}}\n");
 	fflush(stdout);
 }
 
-static int handle_alert(void *ctx, void *data, size_t size) {
+static int handle_alert(void *ctx, void *data, size_t size)
+{
 	const struct syscall_alert *alert = data;
-	const pid_t *pid_ptr = (pid_t*)ctx;
+	const pid_t *pid_ptr = (pid_t *)ctx;
 	struct timespec now;
 	long long now_ms;
 
-	(void) size;
+	(void)size;
 
 	clock_gettime(CLOCK_REALTIME, &now);
 	now_ms = (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
@@ -185,9 +189,9 @@ static int handle_alert(void *ctx, void *data, size_t size) {
 	printf(",\"tid\":%u", alert->thread_id);
 	printf(",\"syscall\":%d", alert->syscall_number);
 	printf(",\"ret\":%lld", (long long)alert->return_value);
-	printf(",\"duration_ns\":%llu",
-	       (unsigned long long)alert->duration_ns);
-	printf(",\"syscall_time_ns\":{\"on_cpu\":%llu,\"runnable\":%llu,\"blocked\":%llu}}\n",
+	printf(",\"duration_ns\":%llu", (unsigned long long)alert->duration_ns);
+	printf(",\"syscall_time_ns\":{\"on_cpu\":%llu,\"runnable\":%llu,"
+	       "\"blocked\":%llu}}\n",
 	       (unsigned long long)alert->on_cpu_ns,
 	       (unsigned long long)alert->runnable_ns,
 	       (unsigned long long)alert->blocked_ns);
@@ -197,7 +201,9 @@ static int handle_alert(void *ctx, void *data, size_t size) {
 
 static void usage(const char *prog)
 {
-	fprintf(stderr, "Usage: %s [-i interval_ms] [-o output_file] [-t threshold_us] PID\n",
+	fprintf(stderr,
+		"Usage: %s [-i interval_ms] [-o output_file] [-t threshold_us] "
+		"PID\n",
 		prog);
 }
 
@@ -220,7 +226,8 @@ int main(int argc, char **argv)
 		switch (arg) {
 		case 'i':
 			if (parse_interval(optarg, &interval_ms)) {
-				fprintf(stderr, "Invalid interval: %s\n", optarg);
+				fprintf(stderr, "Invalid interval: %s\n",
+					optarg);
 				usage(argv[0]);
 				return 1;
 			}
@@ -230,7 +237,8 @@ int main(int argc, char **argv)
 			break;
 		case 't':
 			if (parse_interval(optarg, &threshold_us)) {
-				fprintf(stderr, "Invalid threshold: %s\n", optarg);
+				fprintf(stderr, "Invalid threshold: %s\n",
+					optarg);
 				usage(argv[0]);
 				return 1;
 			}
@@ -299,7 +307,7 @@ int main(int argc, char **argv)
 	fprintf(stderr, "Watching PID %d; Ctrl-C to stop.\n", pid);
 
 	struct timespec interval = {interval_ms / 1000,
-					interval_ms % 1000 * 1000000};
+				    interval_ms % 1000 * 1000000};
 
 	while (!stopping) {
 		nanosleep(&interval, NULL);

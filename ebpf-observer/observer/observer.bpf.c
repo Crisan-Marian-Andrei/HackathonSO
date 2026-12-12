@@ -9,7 +9,8 @@
 char LICENSE[] SEC("license") = "Dual BSD/GPL";
 
 const volatile __u32 target_tgid;
-const volatile __u64 alert_threshold_ns; // 0 means alerts are disabled
+/* Minimum duration of an alerted syscall; 0 disables alerts. */
+const volatile __u64 alert_threshold_ns;
 
 /* Syscall entry time per thread */
 struct {
@@ -47,11 +48,14 @@ static __always_inline struct syscall_stats *this_cpu_stats(void)
 static __always_inline __u32 duration_bucket(__u64 ns)
 {
 	/* TODO 1: Map ns to a bucket: <10us, <100us, <1ms, <10ms, >=10ms. */
-	(void)ns;
-	if (ns < 10 * NSEC_PER_USEC) return 0;
-	if (ns < 100 * NSEC_PER_USEC) return 1;
-	if (ns < 1 * NSEC_PER_MSEC) return 2;
-	if (ns < 10 * NSEC_PER_MSEC) return 3;
+	if (ns < 10 * NSEC_PER_USEC)
+		return 0;
+	if (ns < 100 * NSEC_PER_USEC)
+		return 1;
+	if (ns < 1 * NSEC_PER_MSEC)
+		return 2;
+	if (ns < 10 * NSEC_PER_MSEC)
+		return 3;
 	return 4;
 }
 
@@ -65,14 +69,16 @@ int on_sys_enter(void *ctx)
 	 */
 	__u64 pid_tgid = bpf_get_current_pid_tgid();
 
-	if (!is_target(pid_tgid)) return 0;
+	if (!is_target(pid_tgid))
+		return 0;
 
 	__u64 ts = bpf_ktime_get_ns();
 
 	if (bpf_map_update_elem(&syscall_start, &pid_tgid, &ts, BPF_ANY)) {
 		struct syscall_stats *s = this_cpu_stats();
 
-		if (s) s->start_failures++;
+		if (s)
+			s->start_failures++;
 	}
 	return 0;
 }
@@ -90,11 +96,13 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 
 	__u64 pid_tgid = bpf_get_current_pid_tgid();
 
-	if (!is_target(pid_tgid)) return 0;
+	if (!is_target(pid_tgid))
+		return 0;
 
 	struct syscall_stats *s = this_cpu_stats();
 
-	if (!s) return 0;
+	if (!s)
+		return 0;
 
 	__u64 *start = bpf_map_lookup_elem(&syscall_start, &pid_tgid);
 
@@ -108,14 +116,16 @@ int on_sys_exit(struct trace_event_raw_sys_exit *ctx)
 
 	__u32 bucket = duration_bucket(duration);
 
-	if (bucket < SYSCALL_HIST_BUCKETS) s->duration_hist[bucket]++;
+	if (bucket < SYSCALL_HIST_BUCKETS)
+		s->duration_hist[bucket]++;
 
 	__u32 syscall_id = ctx->id;
-	
+
 	if (syscall_id < SYSCALL_LIMIT_NR)
 		s->syscall_counts[syscall_id]++;
 
-	if (ctx->ret < 0) s->errors++;
+	if (ctx->ret < 0)
+		s->errors++;
 	return 0;
 }
 
@@ -200,17 +210,19 @@ int st_on_enter(void *ctx)
 }
 
 static void __always_inline send_alert(struct trace_event_raw_sys_exit *ctx,
-								  const struct st_thread *t, struct syscall_stats *s,
-								  __u32 tid, __u64 now)
+				       const struct st_thread *t,
+				       struct syscall_stats *s, __u32 tid,
+				       __u64 now)
 {
 	__u64 length = t->on_cpu_ns + t->blocked_ns + t->runnable_ns;
 
 	if (alert_threshold_ns == 0 || length < alert_threshold_ns)
 		return;
-	
-	struct syscall_alert *alert = (struct syscall_alert*)bpf_ringbuf_reserve(&alerts,
-						sizeof(struct syscall_alert), 0);
-	
+
+	struct syscall_alert *alert =
+		(struct syscall_alert *)bpf_ringbuf_reserve(
+			&alerts, sizeof(struct syscall_alert), 0);
+
 	if (alert == NULL) {
 		if (s)
 			s->alerts_dropped += 1;

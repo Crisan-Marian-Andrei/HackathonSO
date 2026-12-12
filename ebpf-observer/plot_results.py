@@ -54,9 +54,13 @@ def read_file(file_path):
             if line == "":
                 continue
             try:
-                samples.append(json.loads(line))
+                sample = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            # alert lines (observer -t) are single events, not interval samples
+            if "event" in sample:
+                continue
+            samples.append(sample)
     return samples
 
 
