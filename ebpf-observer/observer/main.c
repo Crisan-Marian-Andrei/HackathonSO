@@ -12,8 +12,6 @@
 #include "observer.h"
 #include "observer.skel.h"
 
-#define SAMPLE_INTERVAL_SEC 1
-
 static volatile sig_atomic_t stopping;
 
 static void on_signal(int sign)
@@ -33,6 +31,19 @@ static int parse_pid(const char *str, pid_t *pid)
 		return -1;
 
 	*pid = (pid_t)val;
+	return 0;
+}
+
+static int parse_interval(const char *str, int *interval) {
+	char *end;
+	long val;
+
+	errno = 0;
+	val = strtol(str, &end, 10);
+	if (errno || end == str || *end || val <= 0 || val > INT_MAX)
+		return -1;
+
+	*interval = (int)val;
 	return 0;
 }
 
@@ -93,7 +104,7 @@ static int read_totals(const struct bpf_map *map, struct syscall_stats *percpu,
 	return 0;
 }
 
-static void print_sample(pid_t pid, const struct syscall_stats *s)
+static void print_sample(pid_t pid, const struct syscall_stats *s, int interval_ms)
 {
 	unsigned long long calls = 0;
 	int b;
@@ -101,7 +112,18 @@ static void print_sample(pid_t pid, const struct syscall_stats *s)
 	for (b = 0; b < SYSCALL_HIST_BUCKETS; b++)
 		calls += s->duration_hist[b];
 
-	printf("{\"timestamp\":%lld,\"pid\":%d", (long long)time(NULL), pid);
+	struct timespec timestamp;
+	clock_gettime(CLOCK_REALTIME, &timestamp);
+
+
+	printf("{\"timestamp\":%lld", (long long)timestamp.tv_sec);
+
+	long long timestamp_ms = (long long)timestamp.tv_sec * 1000 +
+							timestamp.tv_nsec / 1000000;
+
+	printf(",\"timestamp_ms\":%lld", timestamp_ms);
+	printf(",\"interval_ms\":%d", interval_ms);
+	printf(",\"pid\":%d", pid);
 	printf(",\"syscall_count\":%llu", calls);
 	printf(",\"syscall_errors\":%llu", (unsigned long long)s->errors);
 	printf(",\"unmatched_exits\":%llu",
@@ -128,6 +150,12 @@ static void print_sample(pid_t pid, const struct syscall_stats *s)
 	fflush(stdout);
 }
 
+static void usage(const char *prog)
+{
+	fprintf(stderr, "Usage: %s [-i interval_ms] [-o output_file] PID\n",
+		prog);
+}
+
 int main(int argc, char **argv)
 {
 	struct syscall_stats prev = {0}, cur, delta;
@@ -137,10 +165,41 @@ int main(int argc, char **argv)
 	int ncpus;
 	pid_t pid;
 	int err;
+	int interval_ms = 1000;
+	const char *output_name = NULL;
 
-	if (argc != 2 || parse_pid(argv[1], &pid)) {
-		fprintf(stderr, "Usage: %s PID\n", argv[0]);
+	int arg;
+	while ((arg = getopt(argc, argv, "i:o:h")) != -1) {
+		switch (arg) {
+		case 'i':
+			if (parse_interval(optarg, &interval_ms)) {
+				fprintf(stderr, "Invalid interval: %s\n", optarg);
+				usage(argv[0]);
+				return 1;
+			}
+			break;
+		case 'o':
+			output_name = optarg;
+			break;
+		case 'h':
+			usage(argv[0]);
+			return 0;
+		default:
+			usage(argv[0]);
+			return 1;
+		}
+	}
+
+	if (optind != argc - 1 || parse_pid(argv[optind], &pid)) {
+		usage(argv[0]);
 		return 1;
+	}
+
+	if (output_name != NULL) {
+		if (!freopen(output_name, "w", stdout)) {
+			perror("Failed to open output file");
+			return 1;
+		}
 	}
 
 	ncpus = libbpf_num_possible_cpus();
@@ -176,8 +235,11 @@ int main(int argc, char **argv)
 	signal(SIGTERM, on_signal);
 	fprintf(stderr, "Watching PID %d; Ctrl-C to stop.\n", pid);
 
+	struct timespec interval = {interval_ms / 1000,
+					interval_ms % 1000 * 1000000};
+
 	while (!stopping) {
-		sleep(SAMPLE_INTERVAL_SEC);
+		nanosleep(&interval, NULL);
 		if (stopping)
 			break; /* don't emit a partial interval */
 
@@ -190,7 +252,7 @@ int main(int argc, char **argv)
 		delta = cur;
 		stats_sub(&delta, &prev);
 		prev = cur;
-		print_sample(pid, &delta);
+		print_sample(pid, &delta, interval_ms);
 	}
 	ret = 0;
 
